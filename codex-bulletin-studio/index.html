@@ -13,17 +13,22 @@
 </header>
 <main>
 <aside><h3>페이지 <small>2</small></h3><div id="pages"></div>
+<div id="themes"><h3>시즌 디자인</h3>
+<button data-theme="0">새벽 산책</button>
+<button data-theme="1">성탄의 밤</button>
+<button data-theme="2">봄의 소망</button>
+<small>양면의 기본 색상과 표지만 변경</small></div>
 <h3>레이어</h3><div id="layers"></div></aside>
 <section>
 <nav><button id="weekly">문구 편집</button><button id="text" data-icon="text">텍스트</button><button id="rect" data-icon="rect">사각형</button><button id="circle" data-icon="circle">원</button><button id="line" data-icon="line">선</button><button id="image" data-icon="image">이미지</button></nav>
 <input hidden type="file" accept="image/*" id="file">
 <div id="view"><div id="frame"><div id="paper"></div></div></div>
-<footer><label><input type="checkbox" id="fold" checked> 접지선</label><div class="grow"></div><button id="minus">−</button><button id="fit" title="화면에 맞추기"></button><button id="plus">＋</button><div class="grow"></div>A4 가로 · 3단</footer>
+<footer><label><input type="checkbox" id="fold" checked> 접지선</label><label><input type="checkbox" id="safe"> 안전선</label><div class="grow"></div><button id="minus">−</button><button id="fit" title="화면에 맞추기"></button><button id="plus">＋</button><div class="grow"></div>A4 가로 · 3단</footer>
 </section>
 <aside id="props"></aside>
 </main>
 <dialog id="previewDialog"><button id="close">닫기 ×</button><div id="proof"></div></dialog>
-<dialog id="shelf"><div class="row"><h3>주보 보관함</h3><div class="grow"></div><button onclick="this.closest('dialog').close()">닫기 ×</button></div><p>현재 주보를 보관하고 사본에서 작업합니다. 이 브라우저에만 저장됩니다.</p><div class="row"><input id="nextName" aria-label="새 주보 이름"><button class="primary" id="fork">사본 만들기</button><button id="blank">빈 주보 시작</button></div><p id="notice"></p><div id="archives"></div></dialog>
+<dialog id="shelf"><div class="row"><h3>주보 보관함</h3><div class="grow"></div><button onclick="this.closest('dialog').close()">닫기 ×</button></div><p>현재 주보를 보관하고 사본에서 작업합니다. 이 브라우저에만 저장됩니다.</p><div class="row"><input id="nextName" aria-label="새 주보 이름"><button class="primary" id="fork">사본 만들기</button><button id="blank">빈 주보 시작</button></div><button id="nextWeek" class="active"></button><p id="notice"></p><div id="archives"></div></dialog>
 <div id="output"></div>
 <script src="studio.js"></script>
 </html>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 396 840">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#f7dfdd"/><stop offset=".42" stop-color="#fff6e9"/><stop offset="1" stop-color="#edbdba"/></linearGradient>
+<g id="b"><path d="M0 0Q-2-50 35-78" stroke="#66455d" stroke-width="2" fill="none"/><path fill="#899370" d="M0-13Q-34-12-30-44Q0-38 0-13M5-29Q14-54 48-44Q33-19 5-29"/><path fill="currentColor" d="M33-72C-16-73 0-111 22-95C5-128 54-131 43-99C72-124 86-78 56-85C89-62 42-45 42-70C28-41 4-67 33-72"/><circle cx="36" cy="-85" r="7" fill="#ebae50"/></g>
+</defs>
+<path fill="url(#sky)" d="M0 0H396V840H0Z"/>
+<path stroke="#78435a" stroke-width="4" d="M198 57v54m-17-36h34"/>
+<circle fill="#fff8dc" cx="205" cy="497" r="109"/>
+<path fill="#d8a1a6" d="M0 473Q205 607 396 455V840H0"/>
+<path fill="#af7488" d="M0 650Q210 483 396 550V840H0"/>
+<path fill="#60374e" d="M0 590Q243 698 396 574V840H0"/>
+<use href="#b" transform="translate(32 602) scale(1.8)" color="#cf6f84"/>
+<use href="#b" transform="translate(135 634) rotate(-32)" color="#ffded3"/>
+<use href="#b" transform="translate(236 645) scale(1.35)" color="#fff3db"/>
+<use href="#b" transform="translate(359 620) scale(-1.8 1.8)" color="#d3616f"/>
+<use href="#b" transform="translate(196 653)" color="#ef8892"/>
+</svg>

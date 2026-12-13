@@ -57,7 +57,7 @@ function sample(){
  ]}]}
 }
 const key='codex-bulletin-studio.v1'
-let weekly=false
+let weekly=false,pinsOnly=false
 let doc=sample(), page=0, selected=doc.pages[0].items.length-4, zoom=1, manual=null
 try{const data=localStorage.getItem(key); if(data){doc=JSON.parse(data);selected=-1}}catch{}
 const current=()=>doc.pages[page], list=()=>current().items, item=()=>list()[selected]
@@ -111,6 +111,10 @@ function paint(sheet,p,edit=false){
   if(edit&&weekly&&o.type==='text'){
    n.classList.add('editable')
    n.onclick=()=>{
+    if(!$('weekly-'+i)){
+     pinsOnly=false
+     weeklyFields()
+    }
     const input=$('weekly-'+i)
     input.focus()
     input.scrollIntoView({block:'nearest'})
@@ -320,6 +324,9 @@ function properties(){
  })
 }
 function render(){
+ for(const b of document.querySelectorAll('[data-theme]')){
+  b.classList.toggle('active',Number(b.dataset.theme)===(doc.theme??0))
+ }
  $('name').value=doc.name
  paint($('paper'),current(),true)
  panels();save()
@@ -452,6 +459,9 @@ $('library').onclick=async()=>{
  $('nextName').value=doc.name+' 사본'
  $('notice').textContent='보관한 주보를 불러오는 중…'
  $('archives').replaceChildren()
+ const next=upcoming()
+ $('nextWeek').hidden=!next
+ if(next)$('nextWeek').textContent='다음 주 사본 만들기  ·  '+next.text
  $('shelf').showModal()
  try{
   const entries=await archiveRequest(store=>store.getAll())
@@ -480,9 +490,18 @@ function weeklyFields(){
  const panel=$('props')
  panel.innerHTML='<h3>문구 편집</h3><small>배치가 잠겨 있습니다. 빨간 테두리는 글이 칸을 넘었다는 뜻입니다.</small>'
  const fields=list().map((o,i)=>({o,i})).filter(({o})=>o.type==='text')
+ const pinned=fields.filter(({o})=>o.pinned)
+ const filter=document.createElement('button')
+ filter.textContent=pinsOnly?'전체 문구 보기':'★ 매주 수정할 문구만 보기 ('+pinned.length+')'
+ filter.disabled=!pinsOnly&&!pinned.length
+ filter.classList.toggle('active',pinsOnly)
+ filter.onclick=()=>{pinsOnly=!pinsOnly;weeklyFields()}
+ panel.append(filter)
+ if(pinsOnly&&!pinned.length)panel.append('이 면에 표시한 문구가 없습니다.')
  fields.sort((a,b)=>Math.floor(a.o.x/396)-Math.floor(b.o.x/396)||a.o.y-b.o.y)
  let col=-1
  for(const {o,i} of fields){
+  if(pinsOnly&&!o.pinned)continue
   const c=Math.floor(o.x/396)
   if(c!==col){
    col=c
@@ -502,11 +521,71 @@ function weeklyFields(){
    syncItem(i)
    checkFit(i,el)
   }
-  panel.append(el)
+  const entry=document.createElement('div')
+  entry.className='weekly-entry'
+  const pin=document.createElement('button')
+  pin.className='pin'+(o.pinned?' active':'')
+  pin.textContent=o.pinned?'★ 매주 수정':'☆ 매주 수정'
+  pin.setAttribute('aria-pressed',String(!!o.pinned))
+  pin.onclick=()=>{
+   const scroll=panel.scrollTop
+   update(()=>{o.pinned=!o.pinned})
+   panel.scrollTop=scroll
+  }
+  entry.append(pin,el)
+  panel.append(entry)
  }
- for(const {i} of fields)checkFit(i,$('weekly-'+i))
+ for(const {i} of fields)if($('weekly-'+i))checkFit(i,$('weekly-'+i))
 }
 function checkFit(i,el){
  const n=$('paper').children[i]
  el.classList.toggle('overflow',n.scrollHeight>n.clientHeight||n.scrollWidth>n.clientWidth)
+}
+
+// Only replace stock artwork and palette entries. Custom photos keep their source.
+const palettes=[
+ ['dawn.svg',green,gold,ink,'#edf3ef','#fffef9','#d5dcd6'],
+ ['advent.svg','#823636','#986230','#293e38','#f4ebe0','#fffbf2','#decabb'],
+ ['spring.svg','#733958','#a95c65','#493444','#faedef','#fffafa','#e8ced9']
+]
+for(const button of document.querySelectorAll('[data-theme]')){
+ button.onclick=()=>{
+  const theme=Number(button.dataset.theme)
+  if(theme===(doc.theme??0))return
+  update(()=>{
+   const before=palettes[doc.theme??0],after=palettes[theme]
+   const replace=value=>after[before.indexOf(value)]??value
+   for(const p of doc.pages){
+    p.bg=replace(p.bg)
+    for(const o of p.items){
+     if(o.type==='image'){
+      if(o.src===before[0])o.src=after[0]
+     }else o.color=replace(o.color)
+    }
+   }
+   doc.theme=theme
+  })
+ }
+}
+$('safe').onchange=()=>$('paper').classList.toggle('safe',$('safe').checked)
+
+// Only recognize a standalone cover issue line. Never modify event dates in prose.
+function upcoming(){
+ const pattern=/^(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})(\s*\|\s*제\s*)(\d+)호$/
+ const index=doc.pages[0].items.findIndex(o=>o.type==='text'&&pattern.test(o.text))
+ if(index<0)return null
+ const [,year,month,day,divider,number]=doc.pages[0].items[index].text.match(pattern)
+ const date=new Date(Date.UTC(+year,month-1,+day))
+ if(date.getUTCMonth()!==month-1||date.getUTCDate()!==+day)return null
+ date.setUTCDate(date.getUTCDate()+7)
+ const label=date.toISOString().slice(0,10).replaceAll('-','. ')
+ return {index,label,text:label+divider+(Number(number)+1)+'호'}
+}
+$('nextWeek').onclick=()=>{
+ const next=upcoming()
+ if(!next)return
+ const copy=structuredClone(doc)
+ copy.pages[0].items[next.index].text=next.text
+ $('nextName').value=next.label+' 주보'
+ startIssue(copy,true)
 }

@@ -76,3 +76,16 @@ header,main,dialog{display:none!important}
 .weekly #props textarea.overflow{border-color:#bd4124}
 @media(max-width:1100px){header #status{display:none}nav{gap:0}nav button{padding:5px}}
 @media(max-width:900px){header #name{width:125px}nav button{flex-direction:column}header{gap:2px}}
+#themes{padding-bottom:14px;border-bottom:var(--border)}
+#themes button{width:100%;justify-content:start;margin-bottom:3px}
+#themes button:before{content:'';width:28px;height:28px;border-radius:5px;background:center 65%/cover url(dawn.svg)}
+#themes button[data-theme="1"]:before{background-image:url(advent.svg)}
+#themes button[data-theme="2"]:before{background-image:url(spring.svg)}
+#themes small{font-size:11px}
+.weekly #themes,.weekly #themes+h3,[hidden]{display:none!important}
+#nextWeek{margin-top:12px}
+#paper.safe:after{content:"";position:absolute;pointer-events:none}
+#paper.safe:after{width:auto;inset:20px;border:2px dashed #db6759}
+#props .pin{color:#8a8b96;padding:2px 6px;margin:6px 0 0 auto}
+#props .pin.active{color:var(--purple)}
+#props .weekly-entry textarea{margin-top:3px}
