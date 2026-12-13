@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "build": "tsc -b && rm -rf assets && vite build",
+    "preview": "npx serve -l 4173 ."
   },
   "dependencies": {
     "qrcode": "^1.5.4",

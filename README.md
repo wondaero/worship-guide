@@ -9,6 +9,14 @@ npm install
 npm run dev
 ```
 
+## 배포 (GitHub Pages)
+
+Pages는 main 브랜치 루트를 그대로 배포한다(설정 변경 없음). 그래서 빌드 결과를 커밋한다.
+
+- 원본 HTML: `app/index.html`, 코드: `src/`
+- 빌드 결과: 루트 `index.html` + `assets/` (직접 고치지 말 것)
+- 코드를 바꾼 뒤에는 반드시 `npm run build` 후 결과까지 함께 커밋
+
 ## 화면 (해시 주소)
 
 | 주소 | 화면 |
