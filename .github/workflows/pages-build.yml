@@ -1,0 +1,20 @@
+# main에 올라오면 GitHub Pages(브랜치 배포) 빌드를 한 번 더 요청한다.
+# Pages 설정은 그대로 두고, 자동 빌드가 빠지는 경우를 막기 위한 용도.
+name: Request Pages build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  pages: write
+
+jobs:
+  request:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Request Pages build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/${{ github.repository }}/pages/builds"
