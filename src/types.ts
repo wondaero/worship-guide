@@ -131,7 +131,9 @@ export interface SectionStyle {
 
 /* ---------- 자유 배치 (PPT식) ---------- */
 
-export type ElType = 'rect' | 'ellipse' | 'line' | 'text' | 'image' | 'field' | 'block' | 'qr';
+export type ElType = 'rect' | 'ellipse' | 'line' | 'text' | 'image' | 'field' | 'block' | 'qr' | 'frame' | 'group';
+/** fixed: 고정 크기 / hug: 내용에 맞춤 / fill: 남는 공간 채움 (프레임 안에서만) */
+export type SizeMode = 'fixed' | 'hug' | 'fill';
 
 /** 시트 위 요소. 위치·크기 단위는 mm (A4 가로 297×210) */
 export interface El {
@@ -162,6 +164,20 @@ export interface El {
   lh: number; // 줄 간격 배수
   ls: number; // 자간 em
   fit: boolean; // 넘치면 글자 자동 축소
+  // 오토 레이아웃 (frame)
+  children?: El[]; // frame, group
+  dir: 'v' | 'h';
+  gap: number; // mm
+  padX: number; // mm (frame, 글상자 안쪽 여백)
+  padY: number;
+  alignItems: 'start' | 'center' | 'end' | 'stretch';
+  justify: 'start' | 'center' | 'end' | 'between';
+  // 프레임 안에 있을 때 크기 방식
+  wMode: SizeMode;
+  hMode: SizeMode;
+  valign: 'top' | 'middle' | 'bottom';
+  /** '@accent' 같은 테마 색을 어느 영역 색으로 풀지 */
+  sec?: SectionId;
 }
 
 export interface FreeLayout {

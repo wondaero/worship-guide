@@ -202,24 +202,36 @@ export function Cover({ b, s, qrBase }: { b: Bulletin; s: Settings; qrBase: stri
         {s.coverImage ? <img src={s.coverImage} alt={s.coverVerse} /> : <p className="brush">{s.coverVerse}</p>}
         <p className="ref">{s.coverVerseRef}</p>
       </div>
-      <div className="church">
-        <p className="cname">
-          <small>{s.denomination}</small>
-          <b>{s.churchName}</b>
-        </p>
-        <StaffList s={s} />
-        <p className="addr">{s.address}</p>
-        <p className="addr">{s.website}</p>
-        <p className="addr">{s.fax}</p>
-      </div>
-      <div className="qrs">
-        {s.links.map((l) => (
-          <div key={l.id}>
-            <Qr url={l.url || qrBase} size={64} />
-            <span className="tag">{l.label}</span>
-          </div>
-        ))}
-      </div>
+      <ChurchInfo s={s} />
+      <QrRow s={s} qrBase={qrBase} />
+    </div>
+  );
+}
+
+export function ChurchInfo({ s }: { s: Settings }) {
+  return (
+    <div className="church">
+      <p className="cname">
+        <small>{s.denomination}</small>
+        <b>{s.churchName}</b>
+      </p>
+      <StaffList s={s} />
+      <p className="addr">{s.address}</p>
+      <p className="addr">{s.website}</p>
+      <p className="addr">{s.fax}</p>
+    </div>
+  );
+}
+
+export function QrRow({ s, qrBase }: { s: Settings; qrBase: string }) {
+  return (
+    <div className="qrs">
+      {s.links.map((l) => (
+        <div key={l.id}>
+          <Qr url={l.url || qrBase} size={64} />
+          <span className="tag">{l.label}</span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -241,12 +253,18 @@ export function Vision({ s }: { s: Settings }) {
   return (
     <>
       <Pill s={s} k="vision" />
-      <div className="vbox">
-        <p className="hand vhead">{s.vision.heading}</p>
-        <p>{s.vision.intro}</p>
-      </div>
+      <VisionBox s={s} />
       <Goals s={s} />
     </>
+  );
+}
+
+export function VisionBox({ s }: { s: Settings }) {
+  return (
+    <div className="vbox">
+      <p className="hand vhead">{s.vision.heading}</p>
+      <p>{s.vision.intro}</p>
+    </div>
   );
 }
 
