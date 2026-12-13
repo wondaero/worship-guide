@@ -58,7 +58,7 @@ function sample(){
 }
 const key='codex-bulletin-studio.v1'
 let weekly=false,pinsOnly=false
-let doc=churchLayout(), page=0, selected=doc.pages[0].items.length-4, zoom=1, manual=null
+let doc=oliveLayout(), page=0, selected=doc.pages[0].items.length-4, zoom=1, manual=null
 try{const data=localStorage.getItem(key); if(data){doc=JSON.parse(data);selected=-1}}catch{}
 const current=()=>doc.pages[page], list=()=>current().items, item=()=>list()[selected]
 const past=[],future=[]
@@ -95,7 +95,8 @@ $('redo').onclick=()=>historyStep(future,past)
 $('name').onchange=e=>{remember();doc.name=e.target.value;render()}
 function style(node,o){
  Object.assign(node.style,{left:o.x+'px',top:o.y+'px',width:o.w+'px',height:o.h+'px',
- background:o.type==='text'||o.type==='image'?'transparent':o.color,
+ lineHeight:o.fill?o.h+'px':o.leading||'',
+ background:o.fill?o.fill:o.type==='text'||o.type==='image'?'transparent':o.color,
  borderRadius:o.type==='circle'?'50%':'0',color:o.color,fontSize:o.size+'px',
  fontWeight:o.bold?700:400,fontFamily:o.font,textAlign:o.align})
 }
@@ -123,6 +124,7 @@ function paint(sheet,p,edit=false){
    }
   }
   if(edit&&!weekly){
+   if(o.skin==='photoSlot'){n.title="두 번 클릭해 사진 넣기";n.ondblclick=()=>$('file').click()}
    n.onpointerdown=e=>{if(!n.isContentEditable)drag(e,i,n,false)}
    if(o.type==='text')n.ondblclick=()=>{
     n.contentEditable='plaintext-only';n.focus()
@@ -283,12 +285,27 @@ function properties(){
  p.insertAdjacentHTML('beforeend','<h3>'+labels[o.type]+'</h3>'+
  (o.type==='text'?`
  <textarea aria-label="텍스트 내용" rows="3" data-key="text"></textarea>
- <div class="row"><label>글꼴<select data-key="font"><option>명조</option><option>고딕</option></select></label>
+ <div class="row"><label>글꼴<select data-key="font"><option>명조</option><option>고딕</option><option value="Brush">나눔 붓글씨</option></select></label>
  ${field('크기','size')}</div>
  <div class="row"><button id="bold"><b>B</b></button><button id="left">왼쪽</button><button id="center">중앙</button><button id="right">오른쪽</button></div>`:'')+
  (o.type==='image'?'':field('색상','color','color'))+
  '<hr><h3>위치 및 크기</h3><div class="row">'+field('X','x')+field('Y','y')+'</div><div class="row">'+field('너비','w')+field('높이','h')+'</div>'+
  '<div class="row"><button id="up">맨 앞으로</button><button id="down">맨 뒤로</button></div><div class="row"><button id="copy">복제</button><button id="delete">삭제</button></div>')
+ if(o.url){
+  const btn=document.createElement('button')
+  btn.textContent='QR 연결 주소 변경'
+  btn.onclick=()=>{
+   const value=prompt('인쇄 전에 실제 연결할 HTTPS 주소를 확인하세요.',o.url)
+   if(!value)return
+   try{
+    const url=new URL(value)
+    if(url.protocol!=='https:'||url.href.length>500)throw Error()
+    const src=qrSource(url.href)
+    update(()=>Object.assign(o,{url:url.href,src}))
+   }catch{alert('500자 이내의 HTTPS 주소를 입력하세요.')}
+  }
+  p.querySelector('hr').after(btn)
+ }
  if(o.type==='text'){
   const opts=p.querySelector('select').options
   opts[0].value=serif;opts[1].value=sans
@@ -357,6 +374,11 @@ $('file').onchange=async e=>{
   c.width=Math.max(1,img.width*scale);c.height=Math.max(1,img.height*scale)
   c.getContext('2d').drawImage(img,0,0,c.width,c.height)
   const r=400/Math.max(c.width,c.height)
+  if(item()?.skin==='photoSlot'){
+   const src=c.toDataURL('image/webp',.88)
+   update(()=>Object.assign(item(),{type:'image',skin:'',src}))
+   return
+  }
   add({...box(394,220,Math.max(8,Math.round(c.width*r)),Math.max(1,Math.round(c.height*r)),'','image'),src:c.toDataURL('image/webp',.88)})
  }catch{alert('이미지를 열 수 없습니다. JPG 또는 PNG 파일을 선택하세요.')}
 }
@@ -459,7 +481,8 @@ function startTemplate(next){
  $('nextName').value=next.name
  startIssue(next,false)
 }
-$('churchNew').onclick=()=>startTemplate(churchLayout())
+$('churchNew').onclick=()=>startTemplate(oliveLayout())
+$('adventNew').onclick=()=>startTemplate(churchLayout())
 $('classicNew').onclick=()=>startTemplate(sample())
 $('fork').onclick=()=>startIssue(doc,true)
 $('blank').onclick=()=>startIssue({name:'새 주보',pages:[0,1].map(()=>({bg:'#ffffff',items:[]}))},false)
@@ -582,6 +605,20 @@ $('safe').onchange=()=>$('paper').classList.toggle('safe',$('safe').checked)
 // Only recognize a standalone cover issue line. Never modify event dates in prose.
 function upcoming(){
  const pattern=/^(\d{4})\.\s*(\d{1,2})\.\s*(\d{1,2})(\s*\|\s*제\s*)(\d+)호$/
+ const entries=doc.pages[0].items
+ const coverDate=entries.findIndex(o=>o.role==='date')
+ const issue=entries.findIndex(o=>o.role==='issue')
+ if(coverDate>=0&&issue>=0){
+  const date=entries[coverDate].text.replaceAll('.','-')
+  const d=new Date(date+'T00:00:00Z')
+  const number=entries[issue].text.match(/^([0-9]{4})-([0-9]+)$/)
+  if(!number||!Number.isFinite(+d)||d.toISOString().slice(0,10)!==date)return null
+  d.setUTCDate(d.getUTCDate()+7)
+  const year=String(d.getUTCFullYear())
+  const label=d.toISOString().slice(0,10).replaceAll('-','.')
+  const code=year+'-'+String(year===number[1]?Number(number[2])+1:1).padStart(2,'0')
+  return {index:coverDate,label,text:label,issue,code}
+ }
  const index=doc.pages[0].items.findIndex(o=>o.type==='text'&&pattern.test(o.text))
  if(index<0)return null
  const [,year,month,day,divider,number]=doc.pages[0].items[index].text.match(pattern)
@@ -596,6 +633,7 @@ $('nextWeek').onclick=()=>{
  if(!next)return
  const copy=structuredClone(doc)
  copy.pages[0].items[next.index].text=next.text
+ if(next.code)copy.pages[0].items[next.issue].text=next.code
  $('nextName').value=next.label+' 주보'
  startIssue(copy,true)
 }

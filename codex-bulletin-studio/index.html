@@ -28,8 +28,9 @@
 <aside id="props"></aside>
 </main>
 <dialog id="previewDialog"><button id="close">닫기 ×</button><div id="proof"></div></dialog>
-<dialog id="shelf"><div class="row"><h3>주보 보관함</h3><div class="grow"></div><button onclick="this.closest('dialog').close()">닫기 ×</button></div><p>현재 주보를 보관하고 사본에서 작업합니다. 이 브라우저에만 저장됩니다.</p><div class="row"><input id="nextName" aria-label="새 주보 이름"><button class="primary" id="fork">사본 만들기</button><button id="blank">빈 주보 시작</button></div><div class="row"><button id="churchNew" class="active">교회 기본으로 시작 · 대림절</button><button id="classicNew">새벽 산책으로 시작</button></div><button id="nextWeek" class="active"></button><p id="notice"></p><div id="archives"></div></dialog>
+<dialog id="shelf"><div class="row"><h3>주보 보관함</h3><div class="grow"></div><button onclick="this.closest('dialog').close()">닫기 ×</button></div><p>현재 주보를 보관하고 사본에서 작업합니다. 이 브라우저에만 저장됩니다.</p><div class="row"><input id="nextName" aria-label="새 주보 이름"><button class="primary" id="fork">사본 만들기</button><button id="blank">빈 주보 시작</button></div><div class="row"><button id="churchNew" class="active">교회 기본 · 올리브</button><button id="adventNew">대림절</button><button id="classicNew">새벽 산책으로 시작</button></div><button id="nextWeek" class="active"></button><p id="notice"></p><div id="archives"></div></dialog>
 <div id="output"></div>
 <script src="church.js"></script>
+<script src="qr.js"></script><script src="olive.js"></script>
 <script src="studio.js"></script>
 </html>
