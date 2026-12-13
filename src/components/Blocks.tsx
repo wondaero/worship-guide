@@ -49,55 +49,71 @@ export const Lines = ({ text, cls }: { text: string; cls?: string }) => (
 );
 
 /* ---------- 접는 면: 예배 안내 / 다음주 섬김 / 청소 ---------- */
+export function TimesTable({ s }: { s: Settings }) {
+  return (
+    <table className="times">
+      <tbody>
+        {s.worshipTimes.map((w) => (
+          <tr key={w.id}>
+            <th>{w.name}</th>
+            {w.time ? (
+              <>
+                <td className="t">{w.time}</td>
+                <td>{w.place}</td>
+              </>
+            ) : (
+              <td colSpan={2}>{w.place}</td>
+            )}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function ServeGrid({ b }: { b: Bulletin }) {
+  return (
+    <div className="serve">
+      {b.serveNext.map((p) => (
+        <div key={p.id}>
+          <span className="tag">{p.a}</span>
+          <strong>{p.b}</strong>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function CleanTable({ b }: { b: Bulletin }) {
+  return (
+    <table className="clean">
+      <thead>
+        <tr>
+          <th>구분</th>
+          <th>담당</th>
+        </tr>
+      </thead>
+      <tbody>
+        {b.cleaning.map((p) => (
+          <tr key={p.id}>
+            <td>{p.a}</td>
+            <td>{p.b}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export function Guide({ b, s }: { b: Bulletin; s: Settings }) {
   return (
     <>
       <Pill s={s} k="worship" />
-      <table className="times">
-        <tbody>
-          {s.worshipTimes.map((w) => (
-            <tr key={w.id}>
-              <th>{w.name}</th>
-              {w.time ? (
-                <>
-                  <td className="t">{w.time}</td>
-                  <td>{w.place}</td>
-                </>
-              ) : (
-                <td colSpan={2}>{w.place}</td>
-              )}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-
+      <TimesTable s={s} />
       <Pill s={s} k="notice" />
-      <div className="serve">
-        {b.serveNext.map((p) => (
-          <div key={p.id}>
-            <span className="tag">{p.a}</span>
-            <strong>{p.b}</strong>
-          </div>
-        ))}
-      </div>
-
+      <ServeGrid b={b} />
       <Pill s={s} k="service" />
-      <table className="clean">
-        <thead>
-          <tr>
-            <th>구분</th>
-            <th>담당</th>
-          </tr>
-        </thead>
-        <tbody>
-          {b.cleaning.map((p) => (
-            <tr key={p.id}>
-              <td>{p.a}</td>
-              <td>{p.b}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <CleanTable b={b} />
     </>
   );
 }
@@ -131,6 +147,14 @@ export function Announce({ b, s }: { b: Bulletin; s: Settings }) {
   return (
     <>
       <Pill s={s} k="announce" />
+      <NewsList b={b} s={s} />
+    </>
+  );
+}
+
+export function NewsList({ b, s }: { b: Bulletin; s: Settings }) {
+  return (
+    <>
       <div className="news">
         {b.news.map((g, i) => (
           <section key={g.id}>
@@ -183,11 +207,7 @@ export function Cover({ b, s, qrBase }: { b: Bulletin; s: Settings; qrBase: stri
           <small>{s.denomination}</small>
           <b>{s.churchName}</b>
         </p>
-        {s.staff.map((p) => (
-          <p key={p.id} className="staff">
-            <span className="tag">{p.role}</span> <b>{p.name}</b> {p.phone}
-          </p>
-        ))}
+        <StaffList s={s} />
         <p className="addr">{s.address}</p>
         <p className="addr">{s.website}</p>
         <p className="addr">{s.fax}</p>
@@ -204,9 +224,20 @@ export function Cover({ b, s, qrBase }: { b: Bulletin; s: Settings; qrBase: stri
   );
 }
 
+export function StaffList({ s }: { s: Settings }) {
+  return (
+    <>
+      {s.staff.map((p) => (
+        <p key={p.id} className="staff">
+          <span className="tag">{p.role}</span> <b>{p.name}</b> {p.phone}
+        </p>
+      ))}
+    </>
+  );
+}
+
 /* ---------- 안쪽 왼쪽: 교회비전 ---------- */
 export function Vision({ s }: { s: Settings }) {
-  const goals = s.vision.goals.split(/\n\s*\n/).filter((g) => g.trim());
   return (
     <>
       <Pill s={s} k="vision" />
@@ -214,6 +245,15 @@ export function Vision({ s }: { s: Settings }) {
         <p className="hand vhead">{s.vision.heading}</p>
         <p>{s.vision.intro}</p>
       </div>
+      <Goals s={s} />
+    </>
+  );
+}
+
+export function Goals({ s }: { s: Settings }) {
+  const goals = s.vision.goals.split(/\n\s*\n/).filter((g) => g.trim());
+  return (
+    <>
       <ol className="goals">
         {goals.map((g, i) => {
           const [first, ...rest] = g.trim().split('\n');
@@ -242,6 +282,14 @@ export function Order({ b, s }: { b: Bulletin; s: Settings }) {
     <>
       <Pill s={s} k="order" />
       {s.orderMotto && <p className="hand motto">{s.orderMotto}</p>}
+      <Services b={b} />
+    </>
+  );
+}
+
+export function Services({ b }: { b: Bulletin }) {
+  return (
+    <>
       {b.services.map((sv, i) => (
         <section key={sv.id} className="service">
           <h3 className={`subpill${i % 2 ? '' : ' alt'}`}>{sv.name}</h3>
@@ -277,10 +325,16 @@ export function Message({ b, s }: { b: Bulletin; s: Settings }) {
     <>
       <Pill s={s} k="message" />
       {b.message.title && <p className="mtitle">{b.message.title}</p>}
-      <div className="essay">
-        <Lines text={b.message.body} />
-      </div>
+      <Essay b={b} />
     </>
+  );
+}
+
+export function Essay({ b }: { b: Bulletin }) {
+  return (
+    <div className="essay">
+      <Lines text={b.message.body} />
+    </div>
   );
 }
 

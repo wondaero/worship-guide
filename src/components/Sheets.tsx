@@ -1,5 +1,6 @@
 import type { Bulletin, Settings, Theme } from '../types';
 import { Announce, Cover, Guide, Message, Order, Panel, Vision, themeVars } from './Blocks';
+import { FreeSheet } from './free';
 
 interface Props {
   b: Bulletin;
@@ -20,6 +21,26 @@ export function Sheets({ b, theme, settings: s, qrUrl }: Props) {
   const cls = `sheet${p.guides ? ' guides' : ''}`;
   const tv = themeVars(theme);
   const safe = p.guides && p.safe ? <div className="safe" style={{ inset: `${p.safe}mm` }} /> : null;
+
+  if (theme.layout === 'free' && theme.free) {
+    const ctx = { b, s, theme, qrBase: qrUrl };
+    return (
+      <div className="sheets">
+        <div className={cls} style={tv}>
+          <div className="free-layer">
+            <FreeSheet els={theme.free.front} ctx={ctx} />
+          </div>
+          {safe}
+        </div>
+        <div className={cls} style={tv}>
+          <div className="free-layer" style={{ transform: `translate(${p.offsetX}mm, ${p.offsetY}mm)` }}>
+            <FreeSheet els={theme.free.back} ctx={ctx} />
+          </div>
+          {safe}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="sheets">

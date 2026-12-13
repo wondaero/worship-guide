@@ -305,6 +305,12 @@ function DesignPanel({ b, theme, themes, setB }: { b: Bulletin; theme: Theme; th
           </button>
         </div>
         {users > 1 && <p className="warn wide">이 테마는 주보 {users}개가 함께 씁니다. 여기서 바꾸면 모두 바뀝니다. 이번 주만 바꾸려면 먼저 복제하세요.</p>}
+        <div className="field wide">
+          <span>배치 방식: {theme.layout === 'free' ? '자유 배치 (PPT식)' : '고정 6칸'}</span>
+          <a className="btn" href={`#design-${theme.id}`}>
+            자유 배치 디자인 편집기 열기
+          </a>
+        </div>
         <Field label="테마 이름">
           <Text value={theme.name} onChange={(v) => setTheme((t) => (t.name = v))} />
         </Field>

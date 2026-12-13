@@ -129,9 +129,52 @@ export interface SectionStyle {
   bgImageOpacity: number;
 }
 
+/* ---------- 자유 배치 (PPT식) ---------- */
+
+export type ElType = 'rect' | 'ellipse' | 'line' | 'text' | 'image' | 'field' | 'block' | 'qr';
+
+/** 시트 위 요소. 위치·크기 단위는 mm (A4 가로 297×210) */
+export interface El {
+  id: string;
+  type: ElType;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+  opacity: number;
+  locked: boolean;
+  // 도형
+  fill: string; // 'transparent' 가능
+  stroke: string;
+  strokeW: number; // mm
+  radius: number; // mm
+  // 이미지
+  src: string;
+  // 글자 (text: 직접 입력 / field: 데이터 / block: 데이터 목록)
+  text: string;
+  key: string; // field·block 데이터 키, qr이면 링크 id (비면 모바일 주보)
+  font: string;
+  size: number; // pt
+  color: string;
+  align: 'left' | 'center' | 'right';
+  bold: boolean;
+  lh: number; // 줄 간격 배수
+  ls: number; // 자간 em
+  fit: boolean; // 넘치면 글자 자동 축소
+}
+
+export interface FreeLayout {
+  front: El[]; // 바깥면
+  back: El[]; // 안쪽면
+}
+
 export interface Theme {
   id: string;
   name: string;
+  /** panels: 고정 6칸 / free: 자유 배치 */
+  layout?: 'panels' | 'free';
+  free?: FreeLayout;
   bodyFont: string;
   handFont: string; // 손글씨 (비전, 표어)
   brushFont: string; // 표지 말씀 (이미지 없을 때)

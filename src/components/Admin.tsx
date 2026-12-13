@@ -83,6 +83,7 @@ export function AdminBar({ children }: { children?: React.ReactNode }) {
       </a>
       <div className="abar-r">
         {children}
+        <a href="#design">디자인</a>
         <a href="#settings">설정</a>
         <a href="#">교인 화면</a>
       </div>
