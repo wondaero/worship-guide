@@ -671,7 +671,7 @@ export const StudioCanvas = memo(function StudioCanvas({
         changed = true;
 
         if (mode === 'rotate') {
-          let angle = (Math.atan2(py - cy, px - cx) * 180) / Math.PI + 90;
+          let angle = (Math.atan2(py - cy, px - cx) * 180) / Math.PI - 90;
           angle = ((angle % 360) + 360) % 360;
           if (ev.shiftKey) {
             angle = Math.round(angle / 15) * 15;
@@ -685,7 +685,7 @@ export const StudioCanvas = memo(function StudioCanvas({
           const tf = elTransformCss(el.x, el.y, finalDeg);
           if (elNode) elNode.style.transform = tf;
           if (selNode) selNode.style.transform = tf;
-          showHud(cx, el.y - 8, `${finalDeg}°`);
+          showHud(cx, el.y + el.h + 12, `${finalDeg}°`);
         } else {
           const [lx, ly] = rotateVec(px - p0x, py - p0y, -el.rot);
           const fromCenter = ev.altKey;
@@ -1140,7 +1140,16 @@ export const StudioCanvas = memo(function StudioCanvas({
                       {showHandles && (
                         <>
                           <div className="sel-rot-stem" />
-                          <div className="sel-rot-hd" onPointerDown={(ev) => startTransform(ev, 'rotate', el)} />
+                          <div
+                            className="sel-rot-hd"
+                            title="드래그하여 회전 (Shift: 15° 단위)"
+                            onPointerDown={(ev) => startTransform(ev, 'rotate', el)}
+                          >
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                              <polyline points="21 3 21 9 15 9" />
+                            </svg>
+                          </div>
                         </>
                       )}
                     </div>
@@ -1154,7 +1163,7 @@ export const StudioCanvas = memo(function StudioCanvas({
                   className="floating-toolbar"
                   style={{
                     left: Math.max(12, Math.min(scaledW - 12, (selBounds.x + selBounds.w / 2) * PX_MM * scale)),
-                    top: Math.max(8, selBounds.y * PX_MM * scale - 44),
+                    top: selBounds.y * PX_MM * scale - 46,
                   }}
                   onPointerDown={(e) => e.stopPropagation()}
                 >

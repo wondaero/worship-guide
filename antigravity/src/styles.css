@@ -1400,8 +1400,8 @@ button:disabled {
 .sel-rot-stem {
   position: absolute;
   left: 50%;
-  top: calc(var(--hs) * -2.6);
-  height: calc(var(--hs) * 2.6);
+  bottom: calc(var(--hs) * -2.1);
+  height: calc(var(--hs) * 2.1);
   width: var(--bw);
   background: #2563eb;
   transform: translateX(-50%);
@@ -1409,15 +1409,29 @@ button:disabled {
 .sel-rot-hd {
   position: absolute;
   left: 50%;
-  top: calc(var(--hs) * -3.1);
-  width: calc(var(--hs) * 1.1);
-  height: calc(var(--hs) * 1.1);
+  bottom: calc(var(--hs) * -4.2);
+  width: calc(var(--hs) * 2.4);
+  height: calc(var(--hs) * 2.4);
   border-radius: 50%;
-  background: #fff;
+  background: #ffffff;
+  color: #2563eb;
   border: var(--bw) solid #2563eb;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
   transform: translateX(-50%);
+  display: grid;
+  place-items: center;
   cursor: grab;
   pointer-events: auto;
+  transition: background 0.12s, color 0.12s;
+}
+.sel-rot-hd:hover {
+  background: #2563eb;
+  color: #ffffff;
+}
+.sel-rot-hd svg {
+  width: 62%;
+  height: 62%;
+  display: block;
 }
 
 .canvas-hud-pill {
