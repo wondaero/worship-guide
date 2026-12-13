@@ -1254,7 +1254,16 @@ button:disabled {
 .sheet-elements {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  overflow: visible;
+}
+
+/* Clear hairline boundary marking exact 297x210mm A4 print crop edge */
+.paper-crop-ring {
+  position: absolute;
+  inset: 0;
+  border: 0.25mm solid rgba(23, 27, 36, 0.28);
+  pointer-events: none;
+  z-index: 4;
 }
 
 /* Guides & Selection Overlays (GPU translate3d anchored at 0,0) */
@@ -1298,20 +1307,43 @@ button:disabled {
   left: 0;
   top: 0;
   bottom: 0;
-  width: 0.3mm;
+  width: 0.35mm;
   background: var(--ui-snap);
   pointer-events: none;
-  z-index: 9;
+  z-index: 11;
 }
 .guide-snap-y {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  height: 0.3mm;
+  height: 0.35mm;
   background: var(--ui-snap);
   pointer-events: none;
-  z-index: 9;
+  z-index: 11;
+}
+
+.snap-label {
+  position: absolute;
+  background: var(--ui-snap);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(236, 72, 153, 0.35);
+}
+.snap-label.x {
+  top: 3mm;
+  left: 0;
+  transform-origin: top center;
+}
+.snap-label.y {
+  left: 3mm;
+  top: 0;
+  transform-origin: center left;
 }
 
 .guide-marquee {

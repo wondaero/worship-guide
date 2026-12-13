@@ -34,6 +34,7 @@ interface StudioCanvasProps {
   showFolds: boolean;
   showSafe: boolean;
   showGrid: boolean;
+  snapEnabled?: boolean;
   zoom: number | null;
   onZoomChange: (z: number | null) => void;
   overflowMap: Record<string, boolean>;
@@ -187,6 +188,7 @@ export const StudioCanvas = memo(function StudioCanvas({
   showFolds,
   showSafe,
   showGrid,
+  snapEnabled = true,
   zoom,
   onZoomChange,
   overflowMap,
@@ -202,12 +204,16 @@ export const StudioCanvas = memo(function StudioCanvas({
   const hoverBoxRef = useRef<HTMLDivElement>(null);
   const snapXRef = useRef<HTMLDivElement>(null);
   const snapYRef = useRef<HTMLDivElement>(null);
+  const snapXLabelRef = useRef<HTMLSpanElement>(null);
+  const snapYLabelRef = useRef<HTMLSpanElement>(null);
   const marqueeRef = useRef<HTMLDivElement>(null);
   const hudRef = useRef<HTMLDivElement>(null);
   const multiSelRef = useRef<HTMLDivElement>(null);
   const floatingBarRef = useRef<HTMLDivElement>(null);
   const activeHoverIdRef = useRef<string | null>(null);
   const interactingRef = useRef(false);
+  const snapEnabledRef = useRef(snapEnabled);
+  snapEnabledRef.current = snapEnabled;
 
   const [fitScale, setFitScale] = useState(0.72);
   const scale = zoom ?? fitScale;
@@ -384,23 +390,98 @@ export const StudioCanvas = memo(function StudioCanvas({
     if (hudRef.current) hudRef.current.style.display = 'none';
   };
 
-  const setSnapGuideDom = (xPos: number | null, yPos: number | null) => {
+  const setSnapGuideDom = (
+    xSnap: { line: number; label: string } | null,
+    ySnap: { line: number; label: string } | null,
+  ) => {
+    const inv = 1 / scaleRef.current;
     if (snapXRef.current) {
-      if (xPos === null) {
+      if (!xSnap) {
         snapXRef.current.style.display = 'none';
       } else {
         snapXRef.current.style.display = 'block';
-        snapXRef.current.style.transform = `translate3d(${xPos}mm, 0, 0)`;
+        snapXRef.current.style.transform = `translate3d(${xSnap.line}mm, 0, 0)`;
+        if (snapXLabelRef.current) {
+          snapXLabelRef.current.textContent = xSnap.label;
+          snapXLabelRef.current.style.display = xSnap.label ? 'block' : 'none';
+          snapXLabelRef.current.style.transform = `translateX(-50%) scale(${inv})`;
+        }
       }
     }
     if (snapYRef.current) {
-      if (yPos === null) {
+      if (!ySnap) {
         snapYRef.current.style.display = 'none';
       } else {
         snapYRef.current.style.display = 'block';
-        snapYRef.current.style.transform = `translate3d(0, ${yPos}mm, 0)`;
+        snapYRef.current.style.transform = `translate3d(0, ${ySnap.line}mm, 0)`;
+        if (snapYLabelRef.current) {
+          snapYLabelRef.current.textContent = ySnap.label;
+          snapYLabelRef.current.style.display = ySnap.label ? 'block' : 'none';
+          snapYLabelRef.current.style.transform = `translateY(-50%) scale(${inv})`;
+        }
       }
     }
+  };
+
+  type SnapCand = { pos: number; label: string };
+  const buildSnapCands = (excludeIds: string[], startList: StudioEl[]) => {
+    const siblings = startList.filter((x) => !excludeIds.includes(x.id) && !x.hidden);
+    const xCands: SnapCand[] = [
+      { pos: 0, label: '종이 끝' },
+      { pos: SHEET_W / 2, label: '종이 중앙' },
+      { pos: SHEET_W, label: '종이 끝' },
+      ...(doc.safeMargin > 0
+        ? [
+            { pos: doc.safeMargin, label: '안전선' },
+            { pos: SHEET_W - doc.safeMargin, label: '안전선' },
+          ]
+        : []),
+      ...panels.folds.map((f) => ({ pos: f, label: '접는 선' })),
+      ...panels.labels.map((p) => ({ pos: r1(p.x + p.w / 2), label: '칸 중앙' })),
+      ...siblings.flatMap((o) => [
+        { pos: o.x, label: '' },
+        { pos: r1(o.x + o.w / 2), label: '요소 중앙' },
+        { pos: r1(o.x + o.w), label: '' },
+      ]),
+    ];
+    const yCands: SnapCand[] = [
+      { pos: 0, label: '종이 끝' },
+      { pos: SHEET_H / 2, label: '세로 중앙' },
+      { pos: SHEET_H, label: '종이 끝' },
+      ...(doc.safeMargin > 0
+        ? [
+            { pos: doc.safeMargin, label: '안전선' },
+            { pos: SHEET_H - doc.safeMargin, label: '안전선' },
+          ]
+        : []),
+      ...siblings.flatMap((o) => [
+        { pos: o.y, label: '' },
+        { pos: r1(o.y + o.h / 2), label: '요소 중앙' },
+        { pos: r1(o.y + o.h), label: '' },
+      ]),
+    ];
+    return { xCands, yCands };
+  };
+
+  const findBestSnap = (vals: number[], cands: SnapCand[], threshold: number) => {
+    let bestDelta = Infinity;
+    let bestLine = 0;
+    let bestLabel = '';
+    let found = false;
+    for (let i = 0; i < vals.length; i++) {
+      const v = vals[i];
+      for (let j = 0; j < cands.length; j++) {
+        const d = cands[j].pos - v;
+        const ad = Math.abs(d);
+        if (ad <= threshold && ad < Math.abs(bestDelta)) {
+          bestDelta = d;
+          bestLine = cands[j].pos;
+          bestLabel = cands[j].label;
+          found = true;
+        }
+      }
+    }
+    return found ? { delta: bestDelta, line: bestLine, label: bestLabel } : null;
   };
 
   const runRafDrag = (
@@ -456,7 +537,7 @@ export const StudioCanvas = memo(function StudioCanvas({
     );
   };
 
-  /** ZERO-REACT-RENDER 120fps GPU Drag Pipeline */
+  /** ZERO-REACT-RENDER 120fps GPU Drag Pipeline with Magnetic Smart Guides */
   const startMove = (e: React.PointerEvent, ids: string[]) => {
     const sheet = sheetRef.current;
     if (!sheet) return;
@@ -469,7 +550,7 @@ export const StudioCanvas = memo(function StudioCanvas({
     const p0x = (e.clientX - sheetRect.left) * k;
     const p0y = (e.clientY - sheetRect.top) * k;
     const u0 = unionBox(moving);
-    const threshold = 5.5 * k;
+    const threshold = 6 * k;
 
     // Pre-cache DOM handles once on pointerdown (zero querySelector during drag!)
     const domEntries = moving.map((el) => {
@@ -480,45 +561,7 @@ export const StudioCanvas = memo(function StudioCanvas({
       return { el, elNode, selNode };
     });
 
-    const panelCenters = panels.labels.map((p) => p.x + p.w / 2);
-    const siblings = startList.filter((x) => !ids.includes(x.id) && !x.hidden);
-    const xCands = [
-      0,
-      doc.safeMargin,
-      SHEET_W / 2,
-      SHEET_W - doc.safeMargin,
-      SHEET_W,
-      ...panels.folds,
-      ...panelCenters,
-      ...siblings.flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w]),
-    ];
-    const yCands = [
-      0,
-      doc.safeMargin,
-      SHEET_H / 2,
-      SHEET_H - doc.safeMargin,
-      SHEET_H,
-      ...siblings.flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h]),
-    ];
-
-    const findBestSnap = (vals: number[], cands: number[]) => {
-      let bestDelta = Infinity;
-      let bestLine = 0;
-      let found = false;
-      for (let i = 0; i < vals.length; i++) {
-        const v = vals[i];
-        for (let j = 0; j < cands.length; j++) {
-          const d = cands[j] - v;
-          const ad = Math.abs(d);
-          if (ad <= threshold && ad < Math.abs(bestDelta)) {
-            bestDelta = d;
-            bestLine = cands[j];
-            found = true;
-          }
-        }
-      }
-      return found ? { delta: bestDelta, line: bestLine } : null;
-    };
+    const { xCands, yCands } = buildSnapCands(ids, startList);
 
     let finalDx = 0;
     let finalDy = 0;
@@ -534,20 +577,20 @@ export const StudioCanvas = memo(function StudioCanvas({
           if (floatingBarRef.current) floatingBarRef.current.style.visibility = 'hidden';
         }
 
-        let snapX: number | null = null;
-        let snapY: number | null = null;
-        if (!ev.altKey) {
+        let snapX: { line: number; label: string } | null = null;
+        let snapY: { line: number; label: string } | null = null;
+        if (snapEnabledRef.current && !ev.altKey) {
           const ux = u0.x + dx;
           const uy = u0.y + dy;
-          const sx = findBestSnap([ux, ux + u0.w / 2, ux + u0.w], xCands);
-          const sy = findBestSnap([uy, uy + u0.h / 2, uy + u0.h], yCands);
+          const sx = findBestSnap([ux, ux + u0.w / 2, ux + u0.w], xCands, threshold);
+          const sy = findBestSnap([uy, uy + u0.h / 2, uy + u0.h], yCands, threshold);
           if (sx) {
             dx += sx.delta;
-            snapX = sx.line;
+            snapX = { line: sx.line, label: sx.label };
           }
           if (sy) {
             dy += sy.delta;
-            snapY = sy.line;
+            snapY = { line: sy.line, label: sy.label };
           }
         }
 
@@ -594,7 +637,7 @@ export const StudioCanvas = memo(function StudioCanvas({
     );
   };
 
-  /** ZERO-REACT-RENDER 120fps GPU Resize / Rotate Pipeline */
+  /** ZERO-REACT-RENDER 120fps GPU Resize / Rotate Pipeline with Magnetic Edge Snap */
   const startTransform = (e: React.PointerEvent, mode: 'rotate' | Handle, el: StudioEl) => {
     e.stopPropagation();
     e.preventDefault();
@@ -609,6 +652,8 @@ export const StudioCanvas = memo(function StudioCanvas({
     const p0y = (e.clientY - sheetRect.top) * k;
     const cx = el.x + el.w / 2;
     const cy = el.y + el.h / 2;
+    const threshold = 5.5 * k;
+    const { xCands, yCands } = buildSnapCands([el.id], startList);
 
     const elNode = sheet.querySelector<HTMLElement>(`[data-el-id="${el.id}"]`);
     const selNode = sheet.querySelector<HTMLElement>(`[data-sel-id="${el.id}"]`);
@@ -652,13 +697,47 @@ export const StudioCanvas = memo(function StudioCanvas({
           if (mode.includes('n')) top += ly;
           if (mode.includes('s')) bottom += ly;
 
-          let w = Math.max(2, right - left);
-          let h = Math.max(2, bottom - top);
-
+          // Magnetic edge snap for unrotated elements while resizing!
+          let snapX: { line: number; label: string } | null = null;
+          let snapY: { line: number; label: string } | null = null;
           const isCorner = mode.length === 2;
           const keepAspect =
             isCorner &&
             ((el.type === 'image' && !ev.shiftKey) || (el.type !== 'image' && ev.shiftKey) || el.type === 'qr');
+
+          if (el.rot === 0 && !keepAspect && snapEnabledRef.current && !ev.altKey) {
+            if (mode.includes('w')) {
+              const s = findBestSnap([cx + left], xCands, threshold);
+              if (s) {
+                left += s.delta;
+                snapX = { line: s.line, label: s.label };
+              }
+            } else if (mode.includes('e')) {
+              const s = findBestSnap([cx + right], xCands, threshold);
+              if (s) {
+                right += s.delta;
+                snapX = { line: s.line, label: s.label };
+              }
+            }
+            if (mode.includes('n')) {
+              const s = findBestSnap([cy + top], yCands, threshold);
+              if (s) {
+                top += s.delta;
+                snapY = { line: s.line, label: s.label };
+              }
+            } else if (mode.includes('s')) {
+              const s = findBestSnap([cy + bottom], yCands, threshold);
+              if (s) {
+                bottom += s.delta;
+                snapY = { line: s.line, label: s.label };
+              }
+            }
+          }
+          setSnapGuideDom(snapX, snapY);
+
+          let w = Math.max(2, right - left);
+          let h = Math.max(2, bottom - top);
+
           if (keepAspect && el.h > 0) {
             const ratio = el.w / el.h;
             if (w / h > ratio) h = w / ratio;
@@ -694,6 +773,7 @@ export const StudioCanvas = memo(function StudioCanvas({
         if (elNode) elNode.style.willChange = '';
         if (selNode) selNode.style.willChange = '';
         if (floatingBarRef.current) floatingBarRef.current.style.visibility = '';
+        setSnapGuideDom(null, null);
         hideHud();
         if (changed) {
           const next = startList.map((item) => (item.id === el.id ? finalEl : item));
@@ -966,9 +1046,14 @@ export const StudioCanvas = memo(function StudioCanvas({
                 ))}
 
                 {/* Permanent Imperative Overlays (0 React renders during hover/snap/marquee/HUD!) */}
+                <div className="paper-crop-ring" />
                 <div ref={hoverBoxRef} className="guide-hover" style={{ display: 'none' }} />
-                <div ref={snapXRef} className="guide-snap-x" style={{ display: 'none' }} />
-                <div ref={snapYRef} className="guide-snap-y" style={{ display: 'none' }} />
+                <div ref={snapXRef} className="guide-snap-x" style={{ display: 'none' }}>
+                  <span ref={snapXLabelRef} className="snap-label x" />
+                </div>
+                <div ref={snapYRef} className="guide-snap-y" style={{ display: 'none' }}>
+                  <span ref={snapYLabelRef} className="snap-label y" />
+                </div>
                 <div ref={marqueeRef} className="guide-marquee" style={{ display: 'none' }} />
                 <div ref={hudRef} className="canvas-hud-pill" style={{ display: 'none' }} />
 

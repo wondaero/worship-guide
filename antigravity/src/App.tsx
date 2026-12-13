@@ -70,6 +70,7 @@ export default function App() {
   const [showFolds, setShowFolds] = useState(true);
   const [showSafe, setShowSafe] = useState(true);
   const [showGrid, setShowGrid] = useState(false);
+  const [snapEnabled, setSnapEnabled] = useState(true);
   const [zoom, setZoom] = useState<number | null>(null);
   const [overflowMap, setOverflowMap] = useState<Record<string, boolean>>({});
   const [showContentDrawer, setShowContentDrawer] = useState(false);
@@ -971,13 +972,23 @@ export default function App() {
               인쇄 안전선
             </button>
             {!isWeekly && (
-              <button
-                type="button"
-                className={`tb-toggle${showGrid ? ' active' : ''}`}
-                onClick={() => setShowGrid((v) => !v)}
-              >
-                5mm 격자
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={`tb-toggle${snapEnabled ? ' active' : ''}`}
+                  title="이동·크기 조절 시 중앙선·접는 선·다른 요소에 자석처럼 맞춤 (Alt로 임시 해제)"
+                  onClick={() => setSnapEnabled((v) => !v)}
+                >
+                  자석 스냅
+                </button>
+                <button
+                  type="button"
+                  className={`tb-toggle${showGrid ? ' active' : ''}`}
+                  onClick={() => setShowGrid((v) => !v)}
+                >
+                  5mm 격자
+                </button>
+              </>
             )}
           </div>
 
@@ -1088,6 +1099,7 @@ export default function App() {
             showFolds={showFolds}
             showSafe={showSafe}
             showGrid={!isWeekly && showGrid}
+            snapEnabled={snapEnabled}
             zoom={zoom}
             onZoomChange={setZoom}
             overflowMap={overflowMap}
