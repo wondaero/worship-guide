@@ -1,0 +1,234 @@
+export type PageFormat = 'trifold-a4' | 'bifold-a4';
+
+export type ElType =
+  | 'text'
+  | 'rect'
+  | 'ellipse'
+  | 'line'
+  | 'icon'
+  | 'image'
+  | 'qr'
+  | 'data'
+  | 'group';
+
+export type DataKind =
+  | 'worship-times'
+  | 'serve-next'
+  | 'cleaning'
+  | 'news'
+  | 'accounts'
+  | 'services'
+  | 'vision'
+  | 'essay'
+  | 'church-info'
+  | 'sermon-card'
+  | 'cover-meta';
+
+export type StrokeStyle = 'solid' | 'dashed' | 'dotted';
+
+export interface StudioEl {
+  id: string;
+  name: string;
+  type: ElType;
+  x: number; // mm
+  y: number; // mm
+  w: number; // mm
+  h: number; // mm
+  rot: number; // deg
+  opacity: number; // 0..1
+  locked: boolean;
+  hidden: boolean;
+
+  // Shape / Box
+  fill: string; // hex or 'transparent'
+  stroke: string;
+  strokeWidth: number; // mm
+  strokeStyle: StrokeStyle;
+  radius: number; // mm
+  shadow: boolean;
+
+  // Text / Typography
+  text: string;
+  font: string;
+  fontSize: number; // pt
+  fontWeight: number; // 400 | 500 | 700 | 800
+  italic: boolean;
+  underline: boolean;
+  color: string;
+  align: 'left' | 'center' | 'right';
+  valign: 'top' | 'middle' | 'bottom';
+  lineHeight: number;
+  letterSpacing: number; // em
+  padX: number; // mm
+  padY: number; // mm
+  autoFit: boolean;
+
+  // Specifics
+  iconId?: string;
+  src?: string;
+  imageFit?: 'cover' | 'contain';
+  qrUrl?: string;
+  qrLabel?: string;
+  dataKind?: DataKind;
+  accentColor?: string;
+  accent2Color?: string;
+  softColor?: string;
+
+  // Group
+  children?: StudioEl[];
+}
+
+export interface StudioPage {
+  id: string;
+  name: string;
+  subtitle: string;
+  bg: string;
+  bgImage?: string;
+  bgImageOpacity?: number;
+  elements: StudioEl[];
+}
+
+export interface OrderRow {
+  id: string;
+  kind: 'row' | 'sermon';
+  label: string;
+  person: string;
+  note: string;
+}
+
+export interface ServiceBlock {
+  id: string;
+  name: string;
+  rows: OrderRow[];
+}
+
+export interface NewsGroup {
+  id: string;
+  title: string;
+  body: string;
+  numbered: boolean;
+}
+
+export interface PairRow {
+  id: string;
+  a: string;
+  b: string;
+}
+
+export interface WorshipTime {
+  id: string;
+  name: string;
+  time: string;
+  place: string;
+}
+
+export interface BankAccount {
+  id: string;
+  purpose: string;
+  bank: string;
+  number: string;
+  holder: string;
+}
+
+export interface StaffMember {
+  id: string;
+  role: string;
+  name: string;
+  phone: string;
+}
+
+export interface BulletinData {
+  date: string; // YYYY-MM-DD
+  issue: string; // e.g. 2026-50
+  churchName: string;
+  denomination: string;
+  yearTitle: string;
+  yearLead: string;
+  coverVerse: string;
+  coverVerseRef: string;
+  orderMotto: string;
+  address: string;
+  website: string;
+  fax: string;
+  publicUrl: string;
+  youtubeUrl: string;
+  sermon: {
+    series: string;
+    title: string;
+    scripture: string;
+    preacher: string;
+  };
+  services: ServiceBlock[];
+  news: NewsGroup[];
+  serveNext: PairRow[];
+  cleaning: PairRow[];
+  worshipTimes: WorshipTime[];
+  accounts: BankAccount[];
+  staff: StaffMember[];
+  vision: {
+    heading: string;
+    intro: string;
+    goals: string[];
+  };
+  message: {
+    title: string;
+    body: string;
+  };
+}
+
+export interface UploadedAsset {
+  id: string;
+  name: string;
+  src: string;
+  w: number;
+  h: number;
+}
+
+export interface StudioDoc {
+  version: 1;
+  title: string;
+  templateId: string;
+  format: PageFormat;
+  foldWidths: [number, number, number]; // front outer panel widths (mm)
+  safeMargin: number; // mm
+  backOffsetX: number; // mm
+  backOffsetY: number; // mm
+  palette: string[];
+  pages: StudioPage[];
+  data: BulletinData;
+  uploads: UploadedAsset[];
+  updatedAt: number;
+}
+
+export const KOREAN_FONTS = [
+  { name: 'Noto Sans KR', label: '노토 산스 (깔끔한 고딕)', kind: 'sans' },
+  { name: 'Nanum Gothic', label: '나눔고딕 (표준 주보)', kind: 'sans' },
+  { name: 'Gowun Dodum', label: '고운돋움 (부드러운 고딕)', kind: 'sans' },
+  { name: 'Nanum Myeongjo', label: '나눔명조 (클래식 명조)', kind: 'serif' },
+  { name: 'Noto Serif KR', label: '노토 세리프 (에디토리얼)', kind: 'serif' },
+  { name: 'Gowun Batang', label: '고운바탕 (따뜻한 명조)', kind: 'serif' },
+  { name: 'Nanum Brush Script', label: '나눔붓글씨 (표지 캘리)', kind: 'hand' },
+  { name: 'Nanum Pen Script', label: '나눔손글씨 (감성 필기)', kind: 'hand' },
+  { name: 'Gaegu', label: '개구체 (친근한 손글씨)', kind: 'hand' },
+  { name: 'Do Hyeon', label: '배달의민족 도현 (강조 제목)', kind: 'sans' },
+] as const;
+
+export function fontCss(name: string): string {
+  const f = KOREAN_FONTS.find((x) => x.name === name);
+  const fallback = f?.kind === 'serif' ? 'serif' : f?.kind === 'hand' ? 'cursive' : 'sans-serif';
+  return `'${name}', ${fallback}`;
+}
+
+export const DATA_KIND_LABELS: Record<DataKind, { label: string; desc: string }> = {
+  'services': { label: '예배 순서표', desc: '주일 낮·오후 예배 순서와 설교 정보' },
+  'sermon-card': { label: '설교 카드', desc: '설교 시리즈·제목·성경 본문·설교자' },
+  'news': { label: '교회소식 목록', desc: '이번 주 주요 공지 및 사역 안내' },
+  'accounts': { label: '헌금 계좌 안내', desc: '헌금 항목별 은행·계좌·예금주 표' },
+  'worship-times': { label: '예배 시간표', desc: '주일·주중·교육부서 예배 시간 및 장소' },
+  'serve-next': { label: '다음주 섬김안내', desc: '안내·기도·봉헌 등 봉사자 카드' },
+  'cleaning': { label: '청소 안내 표', desc: '구역별 청소 담당 목장/부서' },
+  'vision': { label: '교회비전 · 목표', desc: '교회 소개 문구와 핵심 비전 목표' },
+  'essay': { label: '말씀 에세이', desc: '목회 칼럼 · 주간 말씀 묵상 본문' },
+  'church-info': { label: '교회 정보 블록', desc: '교단·교회명·교역자·주소·연락처' },
+  'cover-meta': { label: '호수 · 날짜 바', desc: '자동 연동되는 주보 호수와 날짜 배지' },
+};

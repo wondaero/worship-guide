@@ -1,0 +1,804 @@
+import { CHURCH_ICONS, ChurchIcon } from '../icons';
+import { readAndResizeImage } from '../store';
+import {
+  DATA_KIND_LABELS,
+  KOREAN_FONTS,
+  fontCss,
+  type DataKind,
+  type PageFormat,
+  type StrokeStyle,
+  type StudioDoc,
+  type StudioEl,
+  type StudioPage,
+} from '../types';
+
+interface RightInspectorProps {
+  doc: StudioDoc;
+  page: StudioPage;
+  selectedEls: StudioEl[];
+  onPatchEl: (patch: Partial<StudioEl>, coalesceKey?: string) => void;
+  onPatchPage: (patch: Partial<StudioPage>) => void;
+  onPatchDoc: (patch: Partial<StudioDoc>) => void;
+  onAlign: (how: 'l' | 'c' | 'r' | 't' | 'm' | 'b') => void;
+  onDistribute: (axis: 'x' | 'y') => void;
+  onGroup: () => void;
+  onUngroup: () => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onOrder: (dir: 'front' | 'forward' | 'backward' | 'back') => void;
+  onOpenContentDrawer: () => void;
+}
+
+function ColorRow({
+  label,
+  value,
+  palette,
+  allowTransparent,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  palette: string[];
+  allowTransparent?: boolean;
+  onChange: (c: string) => void;
+}) {
+  const isNone = value === 'transparent';
+  return (
+    <div className="prop-block">
+      <div className="prop-label-row">
+        <span>{label}</span>
+        <code>{isNone ? '없음' : value.toUpperCase()}</code>
+      </div>
+      <div className="swatch-row">
+        {allowTransparent && (
+          <button
+            type="button"
+            className={`swatch-btn none${isNone ? ' active' : ''}`}
+            title="투명(없음)"
+            onClick={() => onChange('transparent')}
+          />
+        )}
+        {palette.map((c, idx) => (
+          <button
+            key={`${c}-${idx}`}
+            type="button"
+            className={`swatch-btn${value.toLowerCase() === c.toLowerCase() ? ' active' : ''}`}
+            style={{ background: c }}
+            title={c}
+            onClick={() => onChange(c)}
+          />
+        ))}
+        <label className="swatch-picker" title="직접 색상 선택">
+          <input
+            type="color"
+            value={isNone ? '#ffffff' : value}
+            onChange={(e) => onChange(e.target.value)}
+          />
+          <span>+</span>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+function NumInput({
+  label,
+  value,
+  step = 0.5,
+  min,
+  max,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  step?: number;
+  min?: number;
+  max?: number;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <label className="num-field">
+      <span>{label}</span>
+      <input
+        type="number"
+        step={step}
+        min={min}
+        max={max}
+        value={Number.isFinite(value) ? value : 0}
+        onChange={(e) => {
+          const parsed = parseFloat(e.target.value);
+          if (!Number.isNaN(parsed)) onChange(parsed);
+        }}
+      />
+    </label>
+  );
+}
+
+export function RightInspector({
+  doc,
+  page,
+  selectedEls,
+  onPatchEl,
+  onPatchPage,
+  onPatchDoc,
+  onAlign,
+  onDistribute,
+  onGroup,
+  onUngroup,
+  onDuplicate,
+  onDelete,
+  onOrder,
+  onOpenContentDrawer,
+}: RightInspectorProps) {
+  // 1. Page inspector (nothing selected)
+  if (selectedEls.length === 0) {
+    const foldSum = doc.foldWidths[0] + doc.foldWidths[1] + doc.foldWidths[2];
+    return (
+      <aside className="right-inspector">
+        <div className="insp-head">
+          <h2>페이지 설정</h2>
+          <span className="insp-badge">{page.name}</span>
+        </div>
+
+        <section className="insp-sec">
+          <h3>종이 배경</h3>
+          <ColorRow
+            label="배경색"
+            value={page.bg}
+            palette={['#ffffff', '#fbfaf6', '#faf6ef', '#fcf9f3', '#f6f9fc', '#f3efe9']}
+            onChange={(bg) => onPatchPage({ bg })}
+          />
+          <div className="prop-block">
+            <span className="prop-label">배경 이미지 (질감 · 워터마크)</span>
+            <div className="inline-row">
+              <label className="btn-sm file-label">
+                이미지 선택
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  hidden
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (f) {
+                      const res = await readAndResizeImage(f, 1800);
+                      onPatchPage({ bgImage: res.src, bgImageOpacity: page.bgImageOpacity ?? 0.25 });
+                    }
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              {page.bgImage && (
+                <button type="button" className="btn-sm ghost" onClick={() => onPatchPage({ bgImage: '' })}>
+                  제거
+                </button>
+              )}
+            </div>
+            {page.bgImage && (
+              <label className="slider-field">
+                <span>배경 진하기 {Math.round((page.bgImageOpacity ?? 0.25) * 100)}%</span>
+                <input
+                  type="range"
+                  min={5}
+                  max={100}
+                  value={Math.round((page.bgImageOpacity ?? 0.25) * 100)}
+                  onChange={(e) => onPatchPage({ bgImageOpacity: +e.target.value / 100 })}
+                />
+              </label>
+            )}
+          </div>
+        </section>
+
+        <section className="insp-sec">
+          <h3>접지 · 인쇄 판형 (A4 가로)</h3>
+          <div className="seg-group">
+            {(
+              [
+                ['trifold-a4', '3단 접지 (6면)'],
+                ['bifold-a4', '2단 반접지 (4면)'],
+              ] as [PageFormat, string][]
+            ).map(([fmt, label]) => (
+              <button
+                key={fmt}
+                type="button"
+                className={doc.format === fmt ? 'active' : ''}
+                onClick={() => onPatchDoc({ format: fmt })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {doc.format === 'trifold-a4' && (
+            <div className="prop-block">
+              <span className="prop-label">바깥면 3단 폭 (mm · 합계 297mm)</span>
+              <div className="grid-3">
+                {(['접는면', '뒷표지', '앞표지'] as const).map((lbl, idx) => (
+                  <NumInput
+                    key={lbl}
+                    label={lbl}
+                    value={doc.foldWidths[idx]}
+                    min={50}
+                    max={150}
+                    onChange={(v) => {
+                      const next: [number, number, number] = [...doc.foldWidths];
+                      next[idx] = v;
+                      onPatchDoc({ foldWidths: next });
+                    }}
+                  />
+                ))}
+              </div>
+              <p className={`insp-note${foldSum !== 297 ? ' warn' : ''}`}>
+                합계 {foldSum}mm {foldSum === 297 ? '(A4 가로와 일치)' : '— 297mm로 맞춰 주세요'}
+              </p>
+            </div>
+          )}
+
+          <div className="grid-2">
+            <NumInput
+              label="안전 여백 (mm)"
+              value={doc.safeMargin}
+              min={0}
+              max={20}
+              onChange={(safeMargin) => onPatchDoc({ safeMargin: Math.max(0, safeMargin) })}
+            />
+            <div />
+            <NumInput
+              label="뒷면 보정 X (mm)"
+              value={doc.backOffsetX}
+              min={-15}
+              max={15}
+              onChange={(backOffsetX) => onPatchDoc({ backOffsetX })}
+            />
+            <NumInput
+              label="뒷면 보정 Y (mm)"
+              value={doc.backOffsetY}
+              min={-15}
+              max={15}
+              onChange={(backOffsetY) => onPatchDoc({ backOffsetY })}
+            />
+          </div>
+          <p className="insp-note">양면 인쇄 시 앞뒷면이 미세하게 어긋나면 뒷면 보정값(mm)을 조절하세요.</p>
+        </section>
+
+        <section className="insp-sec">
+          <h3>단축키 안내</h3>
+          <div className="shortcut-list">
+            <div>
+              <span>글자 바로 수정</span>
+              <kbd>더블클릭</kbd>
+            </div>
+            <div>
+              <span>실행 취소 / 다시</span>
+              <kbd>Ctrl+Z / Shift+Z</kbd>
+            </div>
+            <div>
+              <span>복제 / 그룹</span>
+              <kbd>Ctrl+D / Ctrl+G</kbd>
+            </div>
+            <div>
+              <span>미세 이동 (0.5 / 5mm)</span>
+              <kbd>방향키 / Shift</kbd>
+            </div>
+            <div>
+              <span>자석 스냅 끄기</span>
+              <kbd>Alt + 드래그</kbd>
+            </div>
+            <div>
+              <span>화면 이동 / 확대</span>
+              <kbd>Space / Ctrl+휠</kbd>
+            </div>
+          </div>
+        </section>
+      </aside>
+    );
+  }
+
+  // 2. Multi-selection inspector
+  if (selectedEls.length > 1) {
+    return (
+      <aside className="right-inspector">
+        <div className="insp-head">
+          <h2>다중 선택</h2>
+          <span className="insp-badge">{selectedEls.length}개</span>
+        </div>
+
+        <section className="insp-sec">
+          <h3>정렬</h3>
+          <div className="align-grid">
+            <button type="button" onClick={() => onAlign('l')} title="왼쪽 맞춤">
+              ⇤ 왼쪽
+            </button>
+            <button type="button" onClick={() => onAlign('c')} title="가로 가운데">
+              ↔ 가운데
+            </button>
+            <button type="button" onClick={() => onAlign('r')} title="오른쪽 맞춤">
+              ⇥ 오른쪽
+            </button>
+            <button type="button" onClick={() => onAlign('t')} title="위 맞춤">
+              ⤒ 위
+            </button>
+            <button type="button" onClick={() => onAlign('m')} title="세로 가운데">
+              ↕ 중간
+            </button>
+            <button type="button" onClick={() => onAlign('b')} title="아래 맞춤">
+              ⤓ 아래
+            </button>
+          </div>
+          {selectedEls.length >= 3 && (
+            <div className="grid-2 mt-8">
+              <button type="button" className="btn-sm" onClick={() => onDistribute('x')}>
+                가로 간격 균등
+              </button>
+              <button type="button" className="btn-sm" onClick={() => onDistribute('y')}>
+                세로 간격 균등
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className="insp-sec">
+          <h3>일괄 작업</h3>
+          <div className="grid-2">
+            <button type="button" className="btn-sm" onClick={onGroup}>
+              그룹 묶기 (Ctrl+G)
+            </button>
+            <button type="button" className="btn-sm" onClick={onDuplicate}>
+              복제 (Ctrl+D)
+            </button>
+            <button type="button" className="btn-sm danger-outline" onClick={onDelete}>
+              선택 삭제
+            </button>
+          </div>
+        </section>
+      </aside>
+    );
+  }
+
+  // 3. Single element inspector
+  const el = selectedEls[0];
+  const isText = el.type === 'text';
+  const isData = el.type === 'data';
+  const hasBox = el.type !== 'line' && el.type !== 'group';
+
+  return (
+    <aside className="right-inspector">
+      <div className="insp-head">
+        <input
+          className="insp-name-input"
+          value={el.name}
+          onChange={(e) => onPatchEl({ name: e.target.value }, 'name')}
+          aria-label="요소 이름"
+        />
+        <span className="insp-badge">{el.type.toUpperCase()}</span>
+      </div>
+
+      {/* Quick Align & Layer Order */}
+      <section className="insp-sec">
+        <div className="align-strip">
+          <button type="button" onClick={() => onAlign('l')} title="페이지 왼쪽">
+            ⇤
+          </button>
+          <button type="button" onClick={() => onAlign('c')} title="페이지 가로 가운데">
+            ↔
+          </button>
+          <button type="button" onClick={() => onAlign('r')} title="페이지 오른쪽">
+            ⇥
+          </button>
+          <button type="button" onClick={() => onAlign('t')} title="페이지 위">
+            ⤒
+          </button>
+          <button type="button" onClick={() => onAlign('m')} title="페이지 세로 가운데">
+            ↕
+          </button>
+          <button type="button" onClick={() => onAlign('b')} title="페이지 아래">
+            ⤓
+          </button>
+        </div>
+
+        <div className="grid-2 mt-8">
+          <NumInput label="X (mm)" value={el.x} onChange={(x) => onPatchEl({ x }, 'x')} />
+          <NumInput label="Y (mm)" value={el.y} onChange={(y) => onPatchEl({ y }, 'y')} />
+          <NumInput label="W (mm)" value={el.w} min={2} onChange={(w) => onPatchEl({ w: Math.max(2, w) }, 'w')} />
+          <NumInput label="H (mm)" value={el.h} min={2} onChange={(h) => onPatchEl({ h: Math.max(2, h) }, 'h')} />
+          <NumInput label="회전 (°)" value={el.rot} step={1} onChange={(rot) => onPatchEl({ rot }, 'rot')} />
+          {hasBox && el.type !== 'ellipse' && (
+            <NumInput
+              label="둥글기 (mm)"
+              value={el.radius}
+              min={0}
+              onChange={(radius) => onPatchEl({ radius: Math.max(0, radius) }, 'rad')}
+            />
+          )}
+        </div>
+
+        <label className="slider-field mt-8">
+          <span>투명도 {Math.round(el.opacity * 100)}%</span>
+          <input
+            type="range"
+            min={5}
+            max={100}
+            value={Math.round(el.opacity * 100)}
+            onChange={(e) => onPatchEl({ opacity: +e.target.value / 100 }, 'op')}
+          />
+        </label>
+      </section>
+
+      {/* Group Controls */}
+      {el.type === 'group' && (
+        <section className="insp-sec">
+          <h3>그룹 ({el.children?.length ?? 0}개 요소)</h3>
+          <button type="button" className="btn-sm full" onClick={onUngroup}>
+            그룹 풀기 (Ctrl+Shift+G)
+          </button>
+        </section>
+      )}
+
+      {/* Data Widget Controls */}
+      {isData && (
+        <section className="insp-sec">
+          <h3>연동 데이터 블록</h3>
+          <label className="prop-block">
+            <span className="prop-label">표시할 주보 데이터</span>
+            <select
+              value={el.dataKind || 'services'}
+              onChange={(e) => {
+                const kind = e.target.value as DataKind;
+                onPatchEl({ dataKind: kind, name: DATA_KIND_LABELS[kind].label });
+              }}
+            >
+              {(Object.keys(DATA_KIND_LABELS) as DataKind[]).map((k) => (
+                <option key={k} value={k}>
+                  {DATA_KIND_LABELS[k].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="button" className="btn-sm full mt-6" onClick={onOpenContentDrawer}>
+            이 블록의 주보 내용 편집 →
+          </button>
+          <ColorRow
+            label="주 강조색 (제목 · 배지)"
+            value={el.accentColor || doc.palette[0]}
+            palette={doc.palette}
+            onChange={(accentColor) => onPatchEl({ accentColor }, 'ac1')}
+          />
+          <ColorRow
+            label="보조 강조색"
+            value={el.accent2Color || doc.palette[1]}
+            palette={doc.palette}
+            onChange={(accent2Color) => onPatchEl({ accent2Color }, 'ac2')}
+          />
+          <ColorRow
+            label="카드 연한 배경색"
+            value={el.softColor || doc.palette[2]}
+            palette={doc.palette}
+            onChange={(softColor) => onPatchEl({ softColor }, 'soft')}
+          />
+        </section>
+      )}
+
+      {/* Text Content & Typography */}
+      {(isText || isData) && (
+        <section className="insp-sec">
+          <h3>타이포그래피</h3>
+          {isText && (
+            <label className="prop-block">
+              <span className="prop-label">텍스트 내용 (캔버스 더블클릭 가능)</span>
+              <textarea
+                rows={3}
+                value={el.text}
+                onChange={(e) => onPatchEl({ text: e.target.value }, 'text')}
+              />
+            </label>
+          )}
+          <label className="prop-block">
+            <span className="prop-label">글꼴</span>
+            <select
+              value={el.font}
+              style={{ fontFamily: fontCss(el.font) }}
+              onChange={(e) => onPatchEl({ font: e.target.value })}
+            >
+              {KOREAN_FONTS.map((f) => (
+                <option key={f.name} value={f.name}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="grid-2">
+            <NumInput
+              label="크기 (pt)"
+              value={el.fontSize}
+              min={5}
+              max={96}
+              onChange={(fontSize) => onPatchEl({ fontSize: Math.max(5, fontSize) }, 'fs')}
+            />
+            <NumInput
+              label="줄 간격"
+              value={el.lineHeight}
+              step={0.05}
+              min={0.9}
+              max={3}
+              onChange={(lineHeight) => onPatchEl({ lineHeight: Math.max(0.9, lineHeight) }, 'lh')}
+            />
+          </div>
+
+          {isText && (
+            <>
+              <div className="style-toggle-row mt-8">
+                <button
+                  type="button"
+                  className={el.fontWeight >= 700 ? 'active' : ''}
+                  onClick={() => onPatchEl({ fontWeight: el.fontWeight >= 700 ? 400 : 700 })}
+                  title="굵게"
+                >
+                  <strong>B</strong>
+                </button>
+                <button
+                  type="button"
+                  className={el.italic ? 'active' : ''}
+                  onClick={() => onPatchEl({ italic: !el.italic })}
+                  title="기울임"
+                >
+                  <em>I</em>
+                </button>
+                <button
+                  type="button"
+                  className={el.underline ? 'active' : ''}
+                  onClick={() => onPatchEl({ underline: !el.underline })}
+                  title="밑줄"
+                >
+                  <u>U</u>
+                </button>
+                <span className="vsep" />
+                {(['left', 'center', 'right'] as const).map((a) => (
+                  <button
+                    key={a}
+                    type="button"
+                    className={el.align === a ? 'active' : ''}
+                    onClick={() => onPatchEl({ align: a })}
+                  >
+                    {a === 'left' ? '좌' : a === 'center' ? '중' : '우'}
+                  </button>
+                ))}
+              </div>
+              <div className="grid-2 mt-8">
+                <NumInput
+                  label="자간 (em)"
+                  value={el.letterSpacing}
+                  step={0.02}
+                  min={-0.1}
+                  max={0.8}
+                  onChange={(letterSpacing) => onPatchEl({ letterSpacing }, 'ls')}
+                />
+                <div className="prop-block compact">
+                  <span className="prop-label">세로 정렬</span>
+                  <div className="seg-group sm">
+                    {(['top', 'middle', 'bottom'] as const).map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        className={el.valign === v ? 'active' : ''}
+                        onClick={() => onPatchEl({ valign: v })}
+                      >
+                        {v === 'top' ? '위' : v === 'middle' ? '중' : '아래'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          <ColorRow
+            label="글자색"
+            value={el.color}
+            palette={doc.palette}
+            onChange={(color) => onPatchEl({ color }, 'color')}
+          />
+
+          <label className="check-row mt-6">
+            <input
+              type="checkbox"
+              checked={el.autoFit}
+              onChange={(e) => onPatchEl({ autoFit: e.target.checked })}
+            />
+            <span>내용이 넘치면 글자 크기 자동 축소</span>
+          </label>
+        </section>
+      )}
+
+      {/* Icon Picker */}
+      {el.type === 'icon' && (
+        <section className="insp-sec">
+          <h3>아이콘 모양 · 색상</h3>
+          <ColorRow
+            label="아이콘 색상"
+            value={el.color}
+            palette={doc.palette}
+            onChange={(color) => onPatchEl({ color }, 'iccol')}
+          />
+          <div className="mini-icon-grid">
+            {CHURCH_ICONS.map((ic) => (
+              <button
+                key={ic.id}
+                type="button"
+                className={el.iconId === ic.id ? 'active' : ''}
+                title={ic.name}
+                onClick={() => onPatchEl({ iconId: ic.id, name: ic.name })}
+              >
+                <ChurchIcon id={ic.id} color={el.color} />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* QR Controls */}
+      {el.type === 'qr' && (
+        <section className="insp-sec">
+          <h3>QR 코드 설정</h3>
+          <label className="prop-block">
+            <span className="prop-label">연결 URL (비우면 모바일 주보 주소)</span>
+            <input
+              type="text"
+              placeholder={doc.data.publicUrl}
+              value={el.qrUrl || ''}
+              onChange={(e) => onPatchEl({ qrUrl: e.target.value }, 'qrurl')}
+            />
+          </label>
+          <label className="prop-block">
+            <span className="prop-label">하단 라벨</span>
+            <input
+              type="text"
+              value={el.qrLabel || ''}
+              onChange={(e) => onPatchEl({ qrLabel: e.target.value }, 'qrlbl')}
+            />
+          </label>
+          <ColorRow
+            label="라벨 배지색"
+            value={el.accentColor || doc.palette[0]}
+            palette={doc.palette}
+            onChange={(accentColor) => onPatchEl({ accentColor }, 'qracc')}
+          />
+        </section>
+      )}
+
+      {/* Image Controls */}
+      {el.type === 'image' && (
+        <section className="insp-sec">
+          <h3>이미지 설정</h3>
+          <div className="seg-group">
+            <button
+              type="button"
+              className={(el.imageFit || 'cover') === 'cover' ? 'active' : ''}
+              onClick={() => onPatchEl({ imageFit: 'cover' })}
+            >
+              꽉 채우기
+            </button>
+            <button
+              type="button"
+              className={el.imageFit === 'contain' ? 'active' : ''}
+              onClick={() => onPatchEl({ imageFit: 'contain' })}
+            >
+              비율 유지 맞춤
+            </button>
+          </div>
+          <label className="btn-sm file-label full mt-8">
+            이미지 교체하기
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (f) {
+                  const res = await readAndResizeImage(f, 1600);
+                  onPatchEl({ src: res.src });
+                }
+                e.target.value = '';
+              }}
+            />
+          </label>
+        </section>
+      )}
+
+      {/* Fill, Border, Shadow, Padding */}
+      {el.type !== 'group' && (
+        <section className="insp-sec">
+          <h3>채우기 · 테두리 · 여백</h3>
+          {el.type !== 'line' && (
+            <ColorRow
+              label="채우기 색상"
+              value={el.fill}
+              palette={doc.palette}
+              allowTransparent
+              onChange={(fill) => onPatchEl({ fill }, 'fill')}
+            />
+          )}
+          <ColorRow
+            label={el.type === 'line' ? '선 색상' : '테두리 색상'}
+            value={el.stroke}
+            palette={doc.palette}
+            onChange={(stroke) => onPatchEl({ stroke }, 'stroke')}
+          />
+          <div className="grid-2">
+            <NumInput
+              label={el.type === 'line' ? '선 두께 (mm)' : '테두리 (mm)'}
+              value={el.strokeWidth}
+              step={0.1}
+              min={0}
+              max={10}
+              onChange={(strokeWidth) => onPatchEl({ strokeWidth: Math.max(0, strokeWidth) }, 'sw')}
+            />
+            <label className="num-field">
+              <span>선 스타일</span>
+              <select
+                value={el.strokeStyle || 'solid'}
+                onChange={(e) => onPatchEl({ strokeStyle: e.target.value as StrokeStyle })}
+              >
+                <option value="solid">실선</option>
+                <option value="dashed">파선</option>
+                <option value="dotted">점선</option>
+              </select>
+            </label>
+          </div>
+          {(isText || isData) && (
+            <div className="grid-2 mt-8">
+              <NumInput
+                label="안쪽 좌우 (mm)"
+                value={el.padX}
+                min={0}
+                onChange={(padX) => onPatchEl({ padX: Math.max(0, padX) }, 'px')}
+              />
+              <NumInput
+                label="안쪽 상하 (mm)"
+                value={el.padY}
+                min={0}
+                onChange={(padY) => onPatchEl({ padY: Math.max(0, padY) }, 'py')}
+              />
+            </div>
+          )}
+          {hasBox && (
+            <label className="check-row mt-8">
+              <input
+                type="checkbox"
+                checked={el.shadow}
+                onChange={(e) => onPatchEl({ shadow: e.target.checked })}
+              />
+              <span>부드러운 그림자 효과</span>
+            </label>
+          )}
+        </section>
+      )}
+
+      {/* Layer ordering & actions */}
+      <section className="insp-sec">
+        <h3>레이어 순서 · 관리</h3>
+        <div className="grid-2">
+          <button type="button" className="btn-sm" onClick={() => onOrder('front')}>
+            맨 앞으로
+          </button>
+          <button type="button" className="btn-sm" onClick={() => onOrder('forward')}>
+            앞으로
+          </button>
+          <button type="button" className="btn-sm" onClick={() => onOrder('backward')}>
+            뒤로
+          </button>
+          <button type="button" className="btn-sm" onClick={() => onOrder('back')}>
+            맨 뒤로
+          </button>
+        </div>
+        <div className="grid-2 mt-8">
+          <button type="button" className="btn-sm" onClick={onDuplicate}>
+            복제
+          </button>
+          <button type="button" className="btn-sm danger-outline" onClick={onDelete}>
+            삭제
+          </button>
+        </div>
+      </section>
+    </aside>
+  );
+}
