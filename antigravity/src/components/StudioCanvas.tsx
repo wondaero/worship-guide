@@ -688,24 +688,42 @@ export const StudioCanvas = memo(function StudioCanvas({
           showHud(cx, el.y - 8, `${finalDeg}°`);
         } else {
           const [lx, ly] = rotateVec(px - p0x, py - p0y, -el.rot);
+          const fromCenter = ev.altKey;
           let left = -el.w / 2;
           let right = el.w / 2;
           let top = -el.h / 2;
           let bottom = el.h / 2;
-          if (mode.includes('w')) left += lx;
-          if (mode.includes('e')) right += lx;
-          if (mode.includes('n')) top += ly;
-          if (mode.includes('s')) bottom += ly;
 
-          // Magnetic edge snap for unrotated elements while resizing!
+          if (fromCenter) {
+            if (mode.includes('w')) {
+              left += lx;
+              right -= lx;
+            } else if (mode.includes('e')) {
+              right += lx;
+              left -= lx;
+            }
+            if (mode.includes('n')) {
+              top += ly;
+              bottom -= ly;
+            } else if (mode.includes('s')) {
+              bottom += ly;
+              top -= ly;
+            }
+          } else {
+            if (mode.includes('w')) left += lx;
+            if (mode.includes('e')) right += lx;
+            if (mode.includes('n')) top += ly;
+            if (mode.includes('s')) bottom += ly;
+          }
+
+          // Magnetic edge snap for unrotated elements while resizing (not in center/aspect mode)
           let snapX: { line: number; label: string } | null = null;
           let snapY: { line: number; label: string } | null = null;
           const isCorner = mode.length === 2;
-          const keepAspect =
-            isCorner &&
-            ((el.type === 'image' && !ev.shiftKey) || (el.type !== 'image' && ev.shiftKey) || el.type === 'qr');
+          const autoRatio = el.type === 'image' || el.type === 'icon' || el.type === 'qr';
+          const keepAspect = isCorner ? (autoRatio ? !ev.shiftKey : ev.shiftKey) : ev.shiftKey;
 
-          if (el.rot === 0 && !keepAspect && snapEnabledRef.current && !ev.altKey) {
+          if (el.rot === 0 && !keepAspect && !fromCenter && snapEnabledRef.current) {
             if (mode.includes('w')) {
               const s = findBestSnap([cx + left], xCands, threshold);
               if (s) {
@@ -740,12 +758,35 @@ export const StudioCanvas = memo(function StudioCanvas({
 
           if (keepAspect && el.h > 0) {
             const ratio = el.w / el.h;
-            if (w / h > ratio) h = w / ratio;
-            else w = h * ratio;
-            if (mode.includes('w')) left = right - w;
-            else right = left + w;
-            if (mode.includes('n')) top = bottom - h;
-            else bottom = top + h;
+            if (mode === 'n' || mode === 's') {
+              w = h * ratio;
+            } else if (mode === 'e' || mode === 'w') {
+              h = w / ratio;
+            } else if (w / h > ratio) {
+              h = w / ratio;
+            } else {
+              w = h * ratio;
+            }
+
+            if (fromCenter) {
+              left = -w / 2;
+              right = w / 2;
+              top = -h / 2;
+              bottom = h / 2;
+            } else {
+              if (mode.includes('w')) left = right - w;
+              else if (mode.includes('e')) right = left + w;
+              else {
+                left = -w / 2;
+                right = w / 2;
+              }
+              if (mode.includes('n')) top = bottom - h;
+              else if (mode.includes('s')) bottom = top + h;
+              else {
+                top = -h / 2;
+                bottom = h / 2;
+              }
+            }
           }
 
           const [ox, oy] = rotateVec((left + right) / 2, (top + bottom) / 2, el.rot);
@@ -766,7 +807,8 @@ export const StudioCanvas = memo(function StudioCanvas({
             selNode.style.width = `${rw}mm`;
             selNode.style.height = `${rh}mm`;
           }
-          showHud(rx + rw / 2, ry + rh + 6, `${rw} × ${rh} mm`);
+          const suffix = [keepAspect ? '비율고정' : '', fromCenter ? '중심기준' : ''].filter(Boolean).join(' · ');
+          showHud(rx + rw / 2, ry + rh + 6, suffix ? `${rw} × ${rh} mm (${suffix})` : `${rw} × ${rh} mm`);
         }
       },
       () => {
