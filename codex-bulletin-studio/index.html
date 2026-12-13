@@ -8,13 +8,14 @@
 <strong><svg width="28" height="28" viewBox="0 0 28 28"><path fill="#6844eb" d="M1 6L10 2V23L1 27ZM18 6L27 2V23L18 27Z"/><path fill="#ac95ff" d="M10 2L18 6V27L10 23Z"/></svg>주보 스튜디오</strong>
 <input id="name" aria-label="문서 제목"><small id="status"></small>
 <div class="grow"></div><button id="undo" title="실행 취소" data-icon="undo"></button><button id="redo" title="다시 실행" data-icon="redo"></button>
+<button id="library">주보 보관함</button>
 <button id="preview" data-icon="eye">미리보기</button><button class="primary" id="print" data-icon="print">인쇄 / PDF</button>
 </header>
 <main>
 <aside><h3>페이지 <small>2</small></h3><div id="pages"></div>
 <h3>레이어</h3><div id="layers"></div></aside>
 <section>
-<nav><button id="text" data-icon="text">텍스트</button><button id="rect" data-icon="rect">사각형</button><button id="circle" data-icon="circle">원</button><button id="line" data-icon="line">선</button><button id="image" data-icon="image">이미지</button></nav>
+<nav><button id="weekly">문구 편집</button><button id="text" data-icon="text">텍스트</button><button id="rect" data-icon="rect">사각형</button><button id="circle" data-icon="circle">원</button><button id="line" data-icon="line">선</button><button id="image" data-icon="image">이미지</button></nav>
 <input hidden type="file" accept="image/*" id="file">
 <div id="view"><div id="frame"><div id="paper"></div></div></div>
 <footer><label><input type="checkbox" id="fold" checked> 접지선</label><div class="grow"></div><button id="minus">−</button><button id="fit" title="화면에 맞추기"></button><button id="plus">＋</button><div class="grow"></div>A4 가로 · 3단</footer>
@@ -22,6 +23,7 @@
 <aside id="props"></aside>
 </main>
 <dialog id="previewDialog"><button id="close">닫기 ×</button><div id="proof"></div></dialog>
+<dialog id="shelf"><div class="row"><h3>주보 보관함</h3><div class="grow"></div><button onclick="this.closest('dialog').close()">닫기 ×</button></div><p>현재 주보를 보관하고 사본에서 작업합니다. 이 브라우저에만 저장됩니다.</p><div class="row"><input id="nextName" aria-label="새 주보 이름"><button class="primary" id="fork">사본 만들기</button><button id="blank">빈 주보 시작</button></div><p id="notice"></p><div id="archives"></div></dialog>
 <div id="output"></div>
 <script src="studio.js"></script>
 </html>

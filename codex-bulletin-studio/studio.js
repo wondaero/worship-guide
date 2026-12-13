@@ -57,6 +57,7 @@ function sample(){
  ]}]}
 }
 const key='codex-bulletin-studio.v1'
+let weekly=false
 let doc=sample(), page=0, selected=doc.pages[0].items.length-4, zoom=1, manual=null
 try{const data=localStorage.getItem(key); if(data){doc=JSON.parse(data);selected=-1}}catch{}
 const current=()=>doc.pages[page], list=()=>current().items, item=()=>list()[selected]
@@ -86,6 +87,7 @@ function historyStep(from,to){
  if(!from.length)return
  to.push(snapshot())
  ;({doc,page,selected}=from.pop())
+ doc.weekly=weekly
  render()
 }
 $('undo').onclick=()=>historyStep(past,future)
@@ -106,7 +108,16 @@ function paint(sheet,p,edit=false){
   style(n,o)
   if(o.type==='text')n.textContent=o.text
   if(o.type==='image'){const img=new Image();img.src=o.src;n.append(img)}
-  if(edit){
+  if(edit&&weekly&&o.type==='text'){
+   n.classList.add('editable')
+   n.onclick=()=>{
+    const input=$('weekly-'+i)
+    input.focus()
+    input.scrollIntoView({block:'nearest'})
+    input.select()
+   }
+  }
+  if(edit&&!weekly){
    n.onpointerdown=e=>{if(!n.isContentEditable)drag(e,i,n,false)}
    if(o.type==='text')n.ondblclick=()=>{
     n.contentEditable='plaintext-only';n.focus()
@@ -255,6 +266,7 @@ function update(change){
  remember();change();render()
 }
 function properties(){
+ if(weekly)return weeklyFields()
  const o=item(),p=$('props')
  p.innerHTML='<h3>디자인</h3>'+field('페이지 배경','bg','color')+'<hr>'
  p.querySelector('input').value=current().bg
@@ -339,7 +351,7 @@ $('file').onchange=async e=>{
   add({...box(394,220,Math.max(8,Math.round(c.width*r)),Math.max(1,Math.round(c.height*r)),'','image'),src:c.toDataURL('image/webp',.88)})
  }catch{alert('이미지를 열 수 없습니다. JPG 또는 PNG 파일을 선택하세요.')}
 }
-$('paper').onpointerdown=e=>{if(e.target===$('paper')){selectItem(-1)}}
+$('paper').onpointerdown=e=>{if(!weekly&&e.target===$('paper')){selectItem(-1)}}
 $('fold').onchange=()=>paint($('paper'),current(),true)
 function fit(){
  zoom=manual??Math.max(.1,Math.min(($('view').clientWidth-54)/1188,($('view').clientHeight-54)/840))
@@ -352,7 +364,12 @@ function fit(){
 $('plus').onclick=()=>{manual=Math.min(2,zoom+.1);fit()}
 $('minus').onclick=()=>{manual=Math.max(.15,zoom-.1);fit()}
 $('fit').onclick=()=>{manual=null;fit()}
-window.onresize=()=>{fit();panels()}
+window.onresize=()=>{
+ fit()
+ for(const [i,t] of [...document.querySelectorAll('.thumb')].entries()){
+  miniature(t,doc.pages[i],t.clientWidth)
+ }
+}
 $('preview').onclick=()=>{
  const w=Math.min(innerWidth*.88,innerHeight*1.13)
  miniature($('proof'),current(),w)
@@ -370,7 +387,7 @@ window.onbeforeprint=()=>{
 }
 $('print').onclick=()=>window.print()
 window.onkeydown=e=>{
- if(dragging)return
+ if(dragging||weekly||$('shelf').open)return
  if(e.target.matches('input,textarea,select,[contenteditable]')||$('previewDialog').open)return
  const k=e.key.toLowerCase()
  if(e.metaKey||e.ctrlKey){
@@ -392,4 +409,104 @@ window.onkeydown=e=>{
   positionHandle($('paper').querySelector('.handle'),o)
  }
 }
-render();fit()
+setWeekly(!!doc.weekly)
+
+// Archives are immutable. Keep image data out of the localStorage draft quota.
+function archiveRequest(action){
+ return new Promise((resolve,reject)=>{
+  const open=indexedDB.open('codex-bulletins',1)
+  open.onupgradeneeded=()=>open.result.createObjectStore('issues',{autoIncrement:true})
+  open.onerror=()=>reject(open.error)
+  open.onsuccess=()=>{
+   const db=open.result
+   const tx=db.transaction('issues','readwrite')
+   const request=action(tx.objectStore('issues'))
+   tx.oncomplete=()=>{db.close();resolve(request.result)}
+   tx.onabort=()=>{db.close();reject(tx.error)}
+  }
+ })
+}
+let switching=false
+async function startIssue(source,weeklyMode){
+ if(switching)return
+ switching=true
+ try{
+  const next=structuredClone(source)
+  next.weekly=weeklyMode
+  next.name=$('nextName').value.trim()||source.name+' 사본'
+  await archiveRequest(store=>store.add({doc,date:new Date().toLocaleString('ko-KR')}))
+  // Verify the new draft fits before replacing the live editor.
+  localStorage.setItem(key,JSON.stringify(next))
+  doc=next
+  past.length=future.length=0
+  page=0
+  $('shelf').close()
+  setWeekly(weeklyMode)
+ }catch{
+  $('notice').textContent='저장 공간 또는 브라우저 권한을 확인하세요. 기존 주보는 그대로 유지됩니다.'
+ }finally{switching=false}
+}
+$('fork').onclick=()=>startIssue(doc,true)
+$('blank').onclick=()=>startIssue({name:'새 주보',pages:[0,1].map(()=>({bg:'#ffffff',items:[]}))},false)
+$('library').onclick=async()=>{
+ $('nextName').value=doc.name+' 사본'
+ $('notice').textContent='보관한 주보를 불러오는 중…'
+ $('archives').replaceChildren()
+ $('shelf').showModal()
+ try{
+  const entries=await archiveRequest(store=>store.getAll())
+  $('notice').textContent=entries.length?'':'아직 보관한 주보가 없습니다.'
+  for(const entry of entries.reverse()){
+   const row=document.createElement('div')
+   row.className='row'
+   row.innerHTML='<span class="grow"></span><small></small><button>이 디자인으로 시작</button>'
+   row.children[0].textContent=entry.doc.name
+   row.children[1].textContent=entry.date
+   row.lastChild.onclick=()=>startIssue(entry.doc,true)
+   $('archives').append(row)
+  }
+ }catch{$('notice').textContent='이 브라우저에서 보관함을 열 수 없습니다.'}
+}
+function setWeekly(on){
+ doc.weekly=weekly=on
+ selected=-1
+ document.body.classList.toggle('weekly',on)
+ $('weekly').textContent=on?'디자인 편집으로 돌아가기':'문구 편집'
+ render()
+ fit()
+}
+$('weekly').onclick=()=>setWeekly(!weekly)
+function weeklyFields(){
+ const panel=$('props')
+ panel.innerHTML='<h3>문구 편집</h3><small>배치가 잠겨 있습니다. 빨간 테두리는 글이 칸을 넘었다는 뜻입니다.</small>'
+ const fields=list().map((o,i)=>({o,i})).filter(({o})=>o.type==='text')
+ fields.sort((a,b)=>Math.floor(a.o.x/396)-Math.floor(b.o.x/396)||a.o.y-b.o.y)
+ let col=-1
+ for(const {o,i} of fields){
+  const c=Math.floor(o.x/396)
+  if(c!==col){
+   col=c
+   const title=document.createElement('h3')
+   title.textContent=['왼쪽','가운데','오른쪽'][c]+' 칸'
+   panel.append(title)
+  }
+  const el=document.createElement('textarea')
+  el.id='weekly-'+i
+  el.setAttribute('aria-label','문구 '+(i+1))
+  el.value=o.text
+  el.rows=Math.min(7,Math.max(1,o.text.split('\n').length,Math.ceil(o.text.length/13)))
+  el.onfocus=()=>{selected=i;mark();el.dataset.changed=''}
+  el.oninput=()=>{
+   if(!el.dataset.changed){remember();el.dataset.changed='1'}
+   o.text=el.value
+   syncItem(i)
+   checkFit(i,el)
+  }
+  panel.append(el)
+ }
+ for(const {i} of fields)checkFit(i,$('weekly-'+i))
+}
+function checkFit(i,el){
+ const n=$('paper').children[i]
+ el.classList.toggle('overflow',n.scrollHeight>n.clientHeight||n.scrollWidth>n.clientWidth)
+}
