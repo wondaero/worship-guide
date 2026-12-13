@@ -1,29 +1,37 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { UiIcon } from './icons';
+import { getStorageSummary, isRenderableImage } from './idb';
 import { clearFitCache, ensureFontsForList, recordInteractionCost } from './perf';
 import {
-  addDays,
+  buildNextWeeklyBulletin,
   cloneWithNewIds,
+  composeBulletinData,
   createEl,
+  extractChurchInfo,
+  extractWeeklyBulletin,
   flushPendingSave,
+  getStoredDocJsonBytes,
   loadDoc,
   loadDocAsync,
+  normalizeStudioDoc,
   r1,
   scheduleSaveDoc,
+  setStorageUsageListener,
   SHEET_H,
   SHEET_W,
+  sortBulletinsDesc,
   uid,
 } from './store';
 import { createInitialDoc, swapSeasonPalette, TEMPLATES } from './templates';
 import type {
   BulletinData,
+  FitStatus,
   SavedTemplate,
   StudioDoc,
   StudioEl,
   StudioPage,
   UploadedAsset,
-  WeeklyIssue,
 } from './types';
 import { ContentDrawer } from './components/ContentDrawer';
 import { ElementNode } from './components/ElementNode';
@@ -36,28 +44,28 @@ import { WeeklyQuickEditor, type WeeklyTab } from './components/WeeklyQuickEdito
 
 type StudioMode = 'design' | 'weekly';
 
-/** Keep active issue entry in doc.issues synchronized with top-level doc fields */
-function syncActiveIssue(doc: StudioDoc): StudioDoc {
-  const issues = doc.issues ?? [];
-  const activeId = doc.activeIssueId;
-  if (!activeId || !issues.length) return doc;
-  let found = false;
-  const nextIssues = issues.map((it) => {
-    if (it.id !== activeId) return it;
-    found = true;
-    return {
-      ...it,
-      date: doc.data.date,
-      issue: doc.data.issue,
-      title: doc.title,
-      templateId: doc.templateId,
-      palette: doc.palette,
-      pages: doc.pages,
-      data: doc.data,
-      updatedAt: doc.updatedAt,
-    };
-  });
-  return found ? { ...doc, issues: nextIssues } : doc;
+type PendingTemplateConfirm =
+  | { kind: 'builtin'; id: string; name: string }
+  | { kind: 'custom'; id: string; name: string };
+
+/** Keep church, active bulletin in bulletins[], and projected data cleanly in sync */
+function syncDocData(doc: StudioDoc, nextData: BulletinData): StudioDoc {
+  const church = extractChurchInfo(nextData);
+  const now = Date.now();
+  const activeId = doc.activeBulletinId || doc.bulletins[0]?.id || 'b-1';
+  const updatedBulletin = extractWeeklyBulletin(nextData, activeId, now);
+  const exists = doc.bulletins.some((b) => b.id === activeId);
+  const bulletins = exists
+    ? doc.bulletins.map((b) => (b.id === activeId ? updatedBulletin : b))
+    : [updatedBulletin, ...doc.bulletins];
+  return {
+    ...doc,
+    church,
+    bulletins,
+    activeBulletinId: activeId,
+    data: composeBulletinData(church, updatedBulletin),
+    title: `${updatedBulletin.date} 주일예배 주보`,
+  };
 }
 
 export default function App() {
@@ -72,27 +80,15 @@ export default function App() {
   const [showGrid, setShowGrid] = useState(false);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [zoom, setZoom] = useState<number | null>(null);
-  const [overflowMap, setOverflowMap] = useState<Record<string, boolean>>({});
+  const [fitMap, setFitMap] = useState<Record<string, FitStatus>>({});
   const [showContentDrawer, setShowContentDrawer] = useState(false);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
   const [showPrintProof, setShowPrintProof] = useState(false);
+  const [pendingTemplate, setPendingTemplate] = useState<PendingTemplateConfirm | null>(null);
   const [isPrinting, setIsPrinting] = useState(false);
+  const [storageLabel, setStorageLabel] = useState('저장됨');
   const [saveErr, setSaveErr] = useState('');
   const [toast, setToast] = useState('');
-
-  // Hydrate full archive & high-res uploads from IndexedDB once on mount
-  useEffect(() => {
-    let alive = true;
-    loadDocAsync().then((loaded) => {
-      if (!alive || !loaded) return;
-      if ((loaded.updatedAt || 0) >= (docRef.current.updatedAt || 0)) {
-        setDoc(loaded);
-      }
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   const pastRef = useRef<StudioDoc[]>([]);
   const futureRef = useRef<StudioDoc[]>([]);
@@ -109,8 +105,29 @@ export default function App() {
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const page = doc.pages[pageIdx] ?? doc.pages[0];
-  const issues = doc.issues ?? [];
-  const activeIssueId = doc.activeIssueId ?? issues[0]?.id ?? '';
+  const sortedBulletins = useMemo(() => sortBulletinsDesc(doc.bulletins), [doc.bulletins]);
+
+  // Hydrate separated image blobs & full state from IndexedDB on mount
+  useEffect(() => {
+    let alive = true;
+    setStorageUsageListener((info) => {
+      if (alive) setStorageLabel(info.label);
+    });
+    loadDocAsync().then((loaded) => {
+      if (!alive) return;
+      if (loaded && (loaded.updatedAt || 0) >= (docRef.current.updatedAt || 0)) {
+        setDoc(loaded);
+      }
+      const storedBytes = getStoredDocJsonBytes() || JSON.stringify(docRef.current.bulletins).length + 8192;
+      void getStorageSummary(storedBytes).then((info) => {
+        if (alive) setStorageLabel(info.label);
+      });
+    });
+    return () => {
+      alive = false;
+      setStorageUsageListener(null);
+    };
+  }, []);
 
   useEffect(() => {
     const fonts = new Set<string>();
@@ -128,13 +145,19 @@ export default function App() {
     return () => document.fonts?.removeEventListener?.('loadingdone', onFontsLoaded);
   }, []);
 
+  // Guarantee immediate save before closing tab or switching away (pagehide + visibilitychange + beforeunload)
   useEffect(() => {
     const flush = () => flushPendingSave();
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushPendingSave();
+    };
     window.addEventListener('beforeunload', flush);
     window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       window.removeEventListener('beforeunload', flush);
       window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, []);
 
@@ -160,7 +183,7 @@ export default function App() {
     setToast(msg);
     window.setTimeout(() => {
       setToast((cur) => (cur === msg ? '' : cur));
-    }, 2200);
+    }, 2400);
   }, []);
 
   const commitDoc = useCallback((next: StudioDoc, coalesceKey = '') => {
@@ -178,7 +201,7 @@ export default function App() {
     }
     lastCoalesceRef.current = { key: coalesceKey, time: now };
 
-    const stamped = syncActiveIssue({ ...next, updatedAt: now });
+    const stamped: StudioDoc = { ...next, updatedAt: now };
     setDoc(stamped);
     scheduleSaveDoc(stamped, setSaveErr);
     recordInteractionCost(performance.now() - t0);
@@ -218,7 +241,7 @@ export default function App() {
     [commitDoc, previewDoc],
   );
 
-  /** Two-way inline text commit: if element is bound to a BulletinData field, update BulletinData too */
+  /** Two-way inline text commit: bound fields update doc.church + doc.data cleanly */
   const handleCommitTextElement = useCallback(
     (id: string, text: string) => {
       const cur = docRef.current;
@@ -229,8 +252,8 @@ export default function App() {
         idx === pIdx ? { ...p, elements: p.elements.map((e) => (e.id === id ? { ...e, text } : e)) } : p,
       );
       if (target.dataField) {
-        const nextData = { ...cur.data, [target.dataField]: text };
-        commitDoc({ ...cur, pages, data: nextData }, `inline-text:${id}`);
+        const synced = syncDocData({ ...cur, pages }, { ...cur.data, [target.dataField]: text });
+        commitDoc(synced, `inline-text:${id}`);
       } else {
         commitDoc({ ...cur, pages }, `inline-text:${id}`);
       }
@@ -266,10 +289,8 @@ export default function App() {
       const nextEls = curPage.elements.map((e) => (e.id === id ? { ...e, ...patch } : e));
       if (target?.dataField && patch.text !== undefined) {
         const pages = cur.pages.map((p, idx) => (idx === pageIdxRef.current ? { ...p, elements: nextEls } : p));
-        commitDoc(
-          { ...cur, pages, data: { ...cur.data, [target.dataField]: patch.text } },
-          coalesceKey ? `${id}:${coalesceKey}` : '',
-        );
+        const synced = syncDocData({ ...cur, pages }, { ...cur.data, [target.dataField]: patch.text });
+        commitDoc(synced, coalesceKey ? `${id}:${coalesceKey}` : '');
         return;
       }
       updateCurrentPageElements(nextEls, true, coalesceKey ? `${id}:${coalesceKey}` : '');
@@ -489,24 +510,51 @@ export default function App() {
     updateCurrentPageElements(next, true);
   }, [updateCurrentPageElements]);
 
-  /* ---------- Season Templates (Built-in + Custom Saved) ---------- */
-  const applyTemplate = useCallback(
-    (templateId: string) => {
-      const tpl = TEMPLATES.find((t) => t.id === templateId);
-      if (!tpl) return;
-      const built = tpl.build(docRef.current.data);
-      commitDoc({
-        ...docRef.current,
-        templateId: tpl.id,
-        palette: built.palette,
-        pages: built.pages,
-      });
-      setSelectedIds([]);
-      setOverflowMap({});
-      notify(`"${tpl.name}" 시즌 템플릿을 적용했습니다. (글자 데이터 유지)`);
-    },
-    [commitDoc, notify],
-  );
+  /* ---------- Season Templates (With Confirmation Guard) ---------- */
+  const requestApplyTemplate = useCallback((templateId: string) => {
+    const tpl = TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return;
+    setPendingTemplate({ kind: 'builtin', id: tpl.id, name: tpl.name });
+  }, []);
+
+  const requestApplyCustomTemplate = useCallback((id: string) => {
+    const tpl = (docRef.current.customTemplates ?? []).find((t) => t.id === id);
+    if (!tpl) return;
+    setPendingTemplate({ kind: 'custom', id: tpl.id, name: tpl.name });
+  }, []);
+
+  const confirmApplyTemplate = useCallback(() => {
+    if (!pendingTemplate) return;
+    if (pendingTemplate.kind === 'builtin') {
+      const tpl = TEMPLATES.find((t) => t.id === pendingTemplate.id);
+      if (tpl) {
+        const built = tpl.build(docRef.current.data);
+        commitDoc({
+          ...docRef.current,
+          templateId: tpl.id,
+          palette: built.palette,
+          pages: built.pages,
+        });
+        setSelectedIds([]);
+        setFitMap({});
+        notify(`"${tpl.name}" 시즌 템플릿을 적용했습니다. (글자 데이터 유지)`);
+      }
+    } else {
+      const tpl = (docRef.current.customTemplates ?? []).find((t) => t.id === pendingTemplate.id);
+      if (tpl) {
+        commitDoc({
+          ...docRef.current,
+          templateId: tpl.id,
+          palette: [...tpl.palette],
+          pages: structuredClone(tpl.pages),
+        });
+        setSelectedIds([]);
+        setFitMap({});
+        notify(`내 템플릿 "${tpl.name}"을 적용했습니다. (글자 데이터 유지)`);
+      }
+    }
+    setPendingTemplate(null);
+  }, [pendingTemplate, commitDoc, notify]);
 
   const handleSwapPalette = useCallback(
     (templateId: string) => {
@@ -553,24 +601,6 @@ export default function App() {
     [commitDoc, notify],
   );
 
-  const applyCustomTemplate = useCallback(
-    (id: string) => {
-      const cur = docRef.current;
-      const tpl = (cur.customTemplates ?? []).find((t) => t.id === id);
-      if (!tpl) return;
-      commitDoc({
-        ...cur,
-        templateId: tpl.id,
-        palette: [...tpl.palette],
-        pages: structuredClone(tpl.pages),
-      });
-      setSelectedIds([]);
-      setOverflowMap({});
-      notify(`내 템플릿 "${tpl.name}"을 적용했습니다. (글자 데이터 유지)`);
-    },
-    [commitDoc, notify],
-  );
-
   const deleteCustomTemplate = useCallback(
     (id: string) => {
       const cur = docRef.current;
@@ -583,87 +613,60 @@ export default function App() {
     [commitDoc, notify],
   );
 
-  /* ---------- Weekly Issue Archive (Next Week Clone / Switch / Delete) ---------- */
-  const createNextWeekIssue = useCallback(() => {
-    const cur = syncActiveIssue(docRef.current);
-    const nextDate = addDays(cur.data.date, 7);
-    let nextIssueNo = cur.data.issue;
-    const m = cur.data.issue.match(/^(\d{4})-(\d+)$/);
-    if (m) {
-      nextIssueNo = `${m[1]}-${String(Number(m[2]) + 1).padStart(2, '0')}`;
-    }
-    const nextData: BulletinData = {
-      ...structuredClone(cur.data),
-      date: nextDate,
-      issue: nextIssueNo,
-    };
-    const newId = `issue-${uid()}`;
-    const newTitle = `${nextDate} 주일예배 주보`;
-    const newPages = structuredClone(cur.pages);
-    const newEntry: WeeklyIssue = {
-      id: newId,
-      date: nextDate,
-      issue: nextIssueNo,
-      title: newTitle,
-      templateId: cur.templateId,
-      palette: [...cur.palette],
-      pages: newPages,
-      data: nextData,
-      updatedAt: Date.now(),
-    };
+  /* ---------- Weekly Bulletins Archive (Independent from pages design!) ---------- */
+  const createNextWeekBulletin = useCallback(() => {
+    const cur = docRef.current;
+    const nextB = buildNextWeeklyBulletin(cur.bulletins);
+    const nextBulletins = [nextB, ...cur.bulletins];
+    const nextData = composeBulletinData(cur.church, nextB);
     commitDoc({
       ...cur,
-      title: newTitle,
-      activeIssueId: newId,
-      pages: newPages,
+      title: `${nextB.date} 주일예배 주보`,
+      bulletins: nextBulletins,
+      activeBulletinId: nextB.id,
       data: nextData,
-      issues: [newEntry, ...(cur.issues ?? [])],
     });
     setSelectedIds([]);
-    notify(`${nextDate} (${nextIssueNo}) 다음 주 주보를 생성했습니다.`);
+    setFitMap({});
+    notify(`${nextB.date} (${nextB.issue}) 다음 주 주보를 새로 만들었습니다. (지난 주보 보관됨)`);
   }, [commitDoc, notify]);
 
-  const selectIssue = useCallback(
+  const selectBulletin = useCallback(
     (id: string) => {
-      const cur = syncActiveIssue(docRef.current);
-      const target = (cur.issues ?? []).find((it) => it.id === id);
+      const cur = docRef.current;
+      const target = cur.bulletins.find((b) => b.id === id);
       if (!target) return;
       const next: StudioDoc = {
         ...cur,
-        activeIssueId: target.id,
-        title: target.title,
-        templateId: target.templateId,
-        palette: [...target.palette],
-        pages: structuredClone(target.pages),
-        data: structuredClone(target.data),
+        activeBulletinId: target.id,
+        title: `${target.date} 주일예배 주보`,
+        data: composeBulletinData(cur.church, target),
         updatedAt: Date.now(),
       };
       setDoc(next);
       scheduleSaveDoc(next, setSaveErr);
       setSelectedIds([]);
-      setOverflowMap({});
-      notify(`${target.date} 주보로 전환했습니다.`);
+      setFitMap({});
+      notify(`${target.date} (${target.issue}) 주보를 열었습니다.`);
     },
     [notify],
   );
 
-  const deleteIssue = useCallback(
+  const deleteBulletin = useCallback(
     (id: string) => {
       const cur = docRef.current;
-      const remaining = (cur.issues ?? []).filter((it) => it.id !== id);
+      const remaining = cur.bulletins.filter((b) => b.id !== id);
       if (!remaining.length) return;
-      const fallback = remaining[0];
+      const fallback = sortBulletinsDesc(remaining)[0];
       commitDoc({
         ...cur,
-        issues: remaining,
-        activeIssueId: fallback.id,
-        title: fallback.title,
-        templateId: fallback.templateId,
-        palette: [...fallback.palette],
-        pages: structuredClone(fallback.pages),
-        data: structuredClone(fallback.data),
+        bulletins: remaining,
+        activeBulletinId: fallback.id,
+        title: `${fallback.date} 주일예배 주보`,
+        data: composeBulletinData(cur.church, fallback),
       });
       setSelectedIds([]);
+      setFitMap({});
       notify('선택한 주차 주보를 삭제했습니다.');
     },
     [commitDoc, notify],
@@ -671,10 +674,8 @@ export default function App() {
 
   const updateBulletinData = useCallback(
     (nextData: BulletinData) => {
-      const cur = docRef.current;
-      const nextTitle =
-        nextData.date !== cur.data.date ? `${nextData.date} 주일예배 주보` : cur.title;
-      commitDoc({ ...cur, title: nextTitle, data: nextData }, 'bulletin-data');
+      const synced = syncDocData(docRef.current, nextData);
+      commitDoc(synced, 'bulletin-data');
     },
     [commitDoc],
   );
@@ -767,12 +768,11 @@ export default function App() {
   }, []);
 
   const exportProjectJson = () => {
-    const synced = syncActiveIssue(docRef.current);
-    const blob = new Blob([JSON.stringify(synced, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify(docRef.current, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${synced.data.date || 'bulletin'}-studio.json`;
+    a.download = `${docRef.current.data.date || 'bulletin'}-studio.json`;
     a.click();
     URL.revokeObjectURL(url);
     notify('프로젝트 JSON 파일을 저장했습니다.');
@@ -781,11 +781,12 @@ export default function App() {
   const importProjectJson = async (file: File) => {
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
-      if (parsed?.version === 1 && Array.isArray(parsed.pages) && parsed.data) {
-        commitDoc(parsed as StudioDoc);
+      const parsed = normalizeStudioDoc(JSON.parse(text));
+      if (parsed) {
+        commitDoc(parsed);
         setPageIdx(0);
         setSelectedIds([]);
+        setFitMap({});
         notify('프로젝트를 불러왔습니다.');
       } else {
         notify('올바른 주보 스튜디오 파일이 아닙니다.');
@@ -795,11 +796,14 @@ export default function App() {
     }
   };
 
-  const onOverflow = useCallback((id: string, over: boolean) => {
-    setOverflowMap((prev) => (prev[id] === over ? prev : { ...prev, [id]: over }));
+  const handleFitChange = useCallback((id: string, status: FitStatus) => {
+    setFitMap((prev) => {
+      const old = prev[id];
+      if (old && old.over === status.over && old.scale === status.scale) return prev;
+      return { ...prev, [id]: status };
+    });
   }, []);
 
-  // Global keyboard shortcuts (design shortcuts guarded when in weekly lock mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -838,6 +842,8 @@ export default function App() {
         setSelectedIds([]);
         setShowContentDrawer(false);
         setShowMobilePreview(false);
+        setShowPrintProof(false);
+        setPendingTemplate(null);
         return;
       }
 
@@ -924,7 +930,6 @@ export default function App() {
             </div>
             <div className="tb-sep" />
 
-            {/* Primary 2-Mode Switch: Weekly Text Mode vs Season Design Mode */}
             <div className="mode-switch" role="tablist" aria-label="작업 모드">
               <button
                 type="button"
@@ -943,6 +948,29 @@ export default function App() {
                 onClick={() => switchMode('design')}
               >
                 시즌 디자인 편집
+              </button>
+            </div>
+
+            {/* Always-accessible weekly bulletin selector (newest-first) + Next Week */}
+            <div className="tb-bulletin-pick">
+              <select
+                value={doc.activeBulletinId}
+                onChange={(e) => selectBulletin(e.target.value)}
+                aria-label="상단 주보 선택"
+              >
+                {sortedBulletins.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.date} ({b.issue})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="tb-next-mini"
+                onClick={createNextWeekBulletin}
+                title="가장 최근 주보를 복사해 다음 주(+7일) 주보 만들기"
+              >
+                +다음주
               </button>
             </div>
 
@@ -969,7 +997,7 @@ export default function App() {
               className={`tb-toggle${showSafe ? ' active' : ''}`}
               onClick={() => setShowSafe((v) => !v)}
             >
-              인쇄 안전선
+              안전선
             </button>
             {!isWeekly && (
               <>
@@ -986,13 +1014,16 @@ export default function App() {
                   className={`tb-toggle${showGrid ? ' active' : ''}`}
                   onClick={() => setShowGrid((v) => !v)}
                 >
-                  5mm 격자
+                  격자
                 </button>
               </>
             )}
           </div>
 
           <div className="tb-right">
+            <span className="storage-pill" title="IndexedDB 이미지 분리 저장 + 자동 디바운스 저장 용량">
+              저장 {storageLabel}
+            </span>
             {!isWeekly && (
               <button type="button" className="tb-btn soft" onClick={handleOpenContentDrawer}>
                 <UiIcon.EditDoc />
@@ -1042,18 +1073,18 @@ export default function App() {
               page={page}
               pageIdx={pageIdx}
               foldWidths={doc.foldWidths}
-              overflowMap={overflowMap}
+              fitMap={fitMap}
               activeTab={weeklyTab}
               onTabChange={setWeeklyTab}
               onChangeData={updateBulletinData}
               onCommitTextEl={handleCommitTextElement}
               onTogglePinEl={handleTogglePinEl}
               onHighlightEl={handleHighlightEl}
-              issues={issues}
-              activeIssueId={activeIssueId}
-              onSelectIssue={selectIssue}
-              onCreateNextWeek={createNextWeekIssue}
-              onDeleteIssue={deleteIssue}
+              bulletins={doc.bulletins}
+              activeBulletinId={doc.activeBulletinId}
+              onSelectBulletin={selectBulletin}
+              onCreateNextWeek={createNextWeekBulletin}
+              onDeleteBulletin={deleteBulletin}
               onSwitchToDesign={() => switchMode('design')}
             />
           ) : (
@@ -1063,11 +1094,11 @@ export default function App() {
               doc={doc}
               page={page}
               selectedIds={selectedIds}
-              overflowMap={overflowMap}
-              onApplyTemplate={applyTemplate}
+              fitMap={fitMap}
+              onApplyTemplate={requestApplyTemplate}
               onSwapPalette={handleSwapPalette}
               onSaveCustomTemplate={saveCustomTemplate}
-              onApplyCustomTemplate={applyCustomTemplate}
+              onApplyCustomTemplate={requestApplyCustomTemplate}
               onDeleteCustomTemplate={deleteCustomTemplate}
               onAddElement={addElement}
               onUploadAsset={addUploadAsset}
@@ -1102,8 +1133,8 @@ export default function App() {
             snapEnabled={snapEnabled}
             zoom={zoom}
             onZoomChange={setZoom}
-            overflowMap={overflowMap}
-            onOverflow={onOverflow}
+            fitMap={fitMap}
+            onFitChange={handleFitChange}
             weeklyMode={isWeekly}
             onWeeklyPickElement={handleWeeklyPickElement}
             onCommitTextElement={handleCommitTextElement}
@@ -1133,6 +1164,7 @@ export default function App() {
           <ContentDrawer
             data={doc.data}
             onChange={updateBulletinData}
+            onCreateNextWeek={createNextWeekBulletin}
             onClose={() => setShowContentDrawer(false)}
           />
         )}
@@ -1153,6 +1185,39 @@ export default function App() {
           />
         )}
 
+        {/* Template Overwrite Confirmation Dialog */}
+        {pendingTemplate && (
+          <div className="modal-backdrop center" onPointerDown={() => setPendingTemplate(null)}>
+            <div className="confirm-modal" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+              <h3>현재 디자인이 바뀝니다</h3>
+              <p>
+                <strong>&ldquo;{pendingTemplate.name}&rdquo;</strong> 템플릿을 적용하면 바깥면·안쪽면의 현재 도형과 배치가 새 디자인으로 교체됩니다.
+                입력하신 교회 정보와 주보 글자 내용은 그대로 유지됩니다.
+              </p>
+              <div className="confirm-actions">
+                <button type="button" className="btn-sm" onClick={() => setPendingTemplate(null)}>
+                  취소
+                </button>
+                {pendingTemplate.kind === 'builtin' && (
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() => {
+                      handleSwapPalette(pendingTemplate.id);
+                      setPendingTemplate(null);
+                    }}
+                  >
+                    배치 유지 · 색감만 바꾸기
+                  </button>
+                )}
+                <button type="button" className="btn-sm primary-sm" onClick={confirmApplyTemplate}>
+                  디자인 교체 적용
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {toast && <div className="studio-toast">{toast}</div>}
       </div>
 
@@ -1160,7 +1225,7 @@ export default function App() {
         <div className="print-only-sheets">
           {doc.pages.map((p, idx) => (
             <div key={p.id} className="print-sheet" style={{ background: p.bg }}>
-              {p.bgImage && (
+              {isRenderableImage(p.bgImage) && (
                 <div
                   className="sheet-bg-img"
                   style={{ backgroundImage: `url(${p.bgImage})`, opacity: p.bgImageOpacity ?? 0.25 }}

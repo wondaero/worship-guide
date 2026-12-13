@@ -88,8 +88,8 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 0 14px;
+  gap: 8px;
+  padding: 0 12px;
   background: var(--ui-panel);
   border-bottom: 1px solid var(--ui-border);
   z-index: 20;
@@ -100,13 +100,14 @@ button:disabled {
 .tb-right {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 5px;
+  min-width: 0;
 }
 
 .tb-brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
 }
 
 .tb-logo {
@@ -124,7 +125,7 @@ button:disabled {
 
 .tb-brand h1 {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -134,7 +135,8 @@ button:disabled {
   width: 1px;
   height: 20px;
   background: var(--ui-border);
-  margin: 0 2px;
+  margin: 0 1px;
+  flex: none;
 }
 
 .mode-switch {
@@ -144,15 +146,16 @@ button:disabled {
   border-radius: 8px;
   padding: 2px;
   gap: 2px;
+  flex: none;
 }
 .mode-switch button {
   height: 28px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--ui-muted);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   transition: all 0.14s;
@@ -187,11 +190,11 @@ button:disabled {
 
 .tb-undo {
   display: flex;
-  gap: 2px;
+  gap: 1px;
 }
 .tb-undo button {
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
   border: 1px solid transparent;
@@ -204,14 +207,16 @@ button:disabled {
 }
 
 .tb-toggle {
-  height: 30px;
-  padding: 0 10px;
+  height: 29px;
+  padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--ui-border);
   background: #fff;
   color: var(--ui-muted);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
+  white-space: nowrap;
+  flex: none;
   transition: all 0.15s;
 }
 .tb-toggle:hover {
@@ -226,17 +231,19 @@ button:disabled {
 }
 
 .tb-btn {
-  height: 33px;
-  padding: 0 12px;
+  height: 32px;
+  padding: 0 9px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   border-radius: 7px;
   border: 1px solid var(--ui-border);
   background: #fff;
   color: var(--ui-ink);
+  font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
+  flex: none;
   transition: all 0.15s;
 }
 .tb-btn:hover {
@@ -3024,6 +3031,152 @@ button:disabled {
   height: 210mm;
   position: relative;
   overflow: hidden;
+}
+
+/* ========== Storage Pill, Topbar Bulletin Picker, Fit Badges & Confirm Modal ========== */
+.tb-bulletin-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.tb-bulletin-pick select {
+  height: 30px;
+  max-width: 162px;
+  padding: 0 7px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.tb-next-mini {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.tb-next-mini:hover {
+  background: #dbeafe;
+}
+
+.storage-pill {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 99px;
+  background: var(--ui-subtle);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-banner.is-shrunk {
+  background: #fffbeb;
+  border-bottom-color: #fde68a;
+  color: #92400e;
+}
+.canvas-banner.is-error {
+  background: #fef2f2;
+  border-bottom-color: #fecaca;
+  color: #b91c1c;
+}
+.banner-msgs {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.banner-over {
+  font-weight: 700;
+  color: #b91c1c;
+}
+.banner-shrink {
+  font-weight: 600;
+  color: #92400e;
+}
+
+.guide-shrunk {
+  position: absolute;
+  left: 0;
+  top: 0;
+  outline: 0.45mm dashed #d97706;
+  pointer-events: none;
+  z-index: 5;
+}
+.fit-chip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  transform-origin: top right;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 0 0 0 6px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.fit-chip.shrunk {
+  background: #f59e0b;
+  color: #ffffff;
+}
+.fit-chip.over {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.layer-shrunk-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  flex: none;
+}
+
+.pin-entry.is-shrunk {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+.shrunk-tag {
+  font-style: normal;
+  font-size: 10px;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.confirm-modal {
+  width: min(440px, 92vw);
+  background: #fff;
+  border-radius: 14px;
+  padding: 20px 22px;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+}
+.confirm-modal h3 {
+  margin: 0 0 8px;
+  font-size: 16px;
+}
+.confirm-modal p {
+  margin: 0 0 18px;
+  font-size: 13px;
+  color: var(--ui-muted);
+  line-height: 1.55;
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* ========== Toast ========== */

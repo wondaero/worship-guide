@@ -1,6 +1,6 @@
 import { memo, useState } from 'react';
-import { formatKoreanDate, uid } from '../store';
-import type { BulletinData, OrderRow, ServiceBlock, StudioEl, StudioPage, WeeklyIssue } from '../types';
+import { formatKoreanDate, sortBulletinsDesc, uid } from '../store';
+import type { BulletinData, FitStatus, OrderRow, ServiceBlock, StudioEl, StudioPage, WeeklyBulletin } from '../types';
 
 export type WeeklyTab = 'basic' | 'order' | 'news' | 'serve' | 'essay' | 'pins' | 'church';
 
@@ -19,18 +19,18 @@ interface WeeklyQuickEditorProps {
   page: StudioPage;
   pageIdx: number;
   foldWidths: [number, number, number];
-  overflowMap: Record<string, boolean>;
+  fitMap: Record<string, FitStatus>;
   activeTab: WeeklyTab;
   onTabChange: (t: WeeklyTab) => void;
   onChangeData: (next: BulletinData) => void;
   onCommitTextEl: (id: string, text: string) => void;
   onTogglePinEl: (id: string) => void;
   onHighlightEl: (id: string) => void;
-  issues: WeeklyIssue[];
-  activeIssueId: string;
-  onSelectIssue: (id: string) => void;
+  bulletins: WeeklyBulletin[];
+  activeBulletinId: string;
+  onSelectBulletin: (id: string) => void;
   onCreateNextWeek: () => void;
-  onDeleteIssue: (id: string) => void;
+  onDeleteBulletin: (id: string) => void;
   onSwitchToDesign: () => void;
 }
 
@@ -39,18 +39,18 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
   page,
   pageIdx,
   foldWidths,
-  overflowMap,
+  fitMap,
   activeTab,
   onTabChange,
   onChangeData,
   onCommitTextEl,
   onTogglePinEl,
   onHighlightEl,
-  issues,
-  activeIssueId,
-  onSelectIssue,
+  bulletins,
+  activeBulletinId,
+  onSelectBulletin,
   onCreateNextWeek,
-  onDeleteIssue,
+  onDeleteBulletin,
   onSwitchToDesign,
 }: WeeklyQuickEditorProps) {
   const [pinsOnly, setPinsOnly] = useState(false);
@@ -60,6 +60,8 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
     fn(next);
     onChangeData(next);
   };
+
+  const sortedBulletins = sortBulletinsDesc(bulletins);
 
   // Sort free-form canvas texts left->right by fold column, then top->bottom
   const textEls = page.elements.filter((e): e is StudioEl => e.type === 'text' && !e.hidden);
@@ -77,7 +79,7 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
       {/* Weekly Issue Switcher & Next-Week Creator */}
       <div className="wk-top">
         <div className="wk-top-row">
-          <div className="wk-badge-lock">디자인 잠금 · 글자만 빠르게 수정</div>
+          <div className="wk-badge-lock">디자인 잠금 · 주보 {bulletins.length}주 보관 중</div>
           <button type="button" className="wk-design-link" onClick={onSwitchToDesign}>
             시즌 디자인 수정 →
           </button>
@@ -86,25 +88,30 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
         <div className="wk-issue-bar">
           <select
             className="wk-issue-select"
-            value={activeIssueId}
-            onChange={(e) => onSelectIssue(e.target.value)}
+            value={activeBulletinId}
+            onChange={(e) => onSelectBulletin(e.target.value)}
             aria-label="주차별 주보 선택"
           >
-            {issues.map((it) => (
-              <option key={it.id} value={it.id}>
-                {formatKoreanDate(it.date)} ({it.issue}) · {it.data.sermon.title.slice(0, 14)}
+            {sortedBulletins.map((b) => (
+              <option key={b.id} value={b.id}>
+                {formatKoreanDate(b.date)} ({b.issue}) · {b.sermon.title.slice(0, 14)}
               </option>
             ))}
           </select>
-          <button type="button" className="wk-next-btn" onClick={onCreateNextWeek} title="현재 디자인을 유지한 채 다음 주 주보(+7일)를 만듭니다">
+          <button
+            type="button"
+            className="wk-next-btn"
+            onClick={onCreateNextWeek}
+            title="가장 최근 주보를 복사해 날짜 +7일, 호수 +1, 에세이를 비운 다음 주 주보를 만듭니다"
+          >
             + 다음 주
           </button>
-          {issues.length > 1 && (
+          {bulletins.length > 1 && (
             <button
               type="button"
               className="btn-icon"
               title="현재 주차 삭제"
-              onClick={() => onDeleteIssue(activeIssueId)}
+              onClick={() => onDeleteBulletin(activeBulletinId)}
             >
               ×
             </button>
@@ -463,15 +470,18 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
                 const col = colOf(el);
                 const prevCol = idx > 0 ? colOf(sortedTexts[idx - 1]) : -1;
                 const val = el.dataField ? data[el.dataField] : el.text;
-                const isOver = !!overflowMap[el.id];
+                const fit = fitMap[el.id];
+                const isOver = !!fit?.over;
+                const isShrunk = !isOver && !!fit && fit.scale < 0.99;
                 return (
                   <div key={el.id}>
                     {col !== prevCol && <div className="wk-sec-title">{colNames[col]}</div>}
-                    <div className={`pin-entry${isOver ? ' is-over' : ''}`}>
+                    <div className={`pin-entry${isOver ? ' is-over' : isShrunk ? ' is-shrunk' : ''}`}>
                       <div className="pin-entry-head">
                         <span>
                           {el.name}
                           {isOver && <em className="over-tag">칸 넘침</em>}
+                          {isShrunk && <em className="shrunk-tag">자동 축소 {Math.round(fit.scale * 100)}%</em>}
                         </span>
                         <button
                           type="button"

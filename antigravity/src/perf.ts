@@ -1,4 +1,5 @@
 import QRCode from 'qrcode';
+import type { FitStatus } from './types';
 
 /* ---------- 1. Instant QR Code Cache (generate once per URL+color, 0ms thereafter) ---------- */
 const qrCache = new Map<string, string>();
@@ -83,20 +84,23 @@ export function ensureFontsForList(fonts: Iterable<string>): void {
   document.head.appendChild(link);
 }
 
-/* ---------- 3. Binary-Search AutoFit Cache (O(log N) layout reads, cached by signature) ---------- */
-const fitSizeCache = new Map<string, { size: number; over: boolean }>();
+/* ---------- 3. Binary-Search AutoFit Cache (O(log N) layout reads, 66% floor, { over, scale }) ---------- */
+const fitSizeCache = new Map<string, { size: number; over: boolean; scale: number }>();
 
 export function computeAutoFit(
   box: HTMLElement,
   inner: HTMLElement,
   baseSize: number,
   autoFit: boolean,
-  cacheKey: string,
-): boolean {
-  const cached = fitSizeCache.get(cacheKey);
-  if (cached) {
-    inner.style.fontSize = `${cached.size}pt`;
-    return cached.over;
+  minScale = 0.66,
+  cacheKey?: string,
+): FitStatus {
+  if (cacheKey) {
+    const cached = fitSizeCache.get(cacheKey);
+    if (cached) {
+      inner.style.fontSize = `${cached.size}pt`;
+      return { over: cached.over, scale: cached.scale };
+    }
   }
 
   inner.style.fontSize = `${baseSize}pt`;
@@ -104,20 +108,31 @@ export function computeAutoFit(
     box.scrollHeight > box.clientHeight + 1.5 || box.scrollWidth > box.clientWidth + 1.5;
 
   if (!overflows()) {
-    storeFitCache(cacheKey, baseSize, false);
-    return false;
+    if (cacheKey) storeFitCache(cacheKey, baseSize, false, 1);
+    return { over: false, scale: 1 };
   }
 
   if (!autoFit) {
-    storeFitCache(cacheKey, baseSize, true);
-    return true;
+    if (cacheKey) storeFitCache(cacheKey, baseSize, true, 1);
+    return { over: true, scale: 1 };
   }
 
-  // Binary search in [5pt, baseSize] -> at most 6 layout measurements instead of 60!
-  let lo = 5;
+  const clampedMinScale = Math.max(0.4, Math.min(0.98, minScale));
+  const minSize = Math.max(4, Math.round(baseSize * clampedMinScale * 10) / 10);
+
+  // First test the 66% floor: if even minSize overflows, stop immediately at minSize and flag over=true!
+  inner.style.fontSize = `${minSize}pt`;
+  if (overflows()) {
+    const floorScale = Math.round((minSize / baseSize) * 100) / 100;
+    if (cacheKey) storeFitCache(cacheKey, minSize, true, floorScale);
+    return { over: true, scale: floorScale };
+  }
+
+  // Binary search in [minSize, baseSize] -> at most 7 layout measurements
+  let lo = minSize;
   let hi = baseSize;
-  let best = 5;
-  for (let iter = 0; iter < 6; iter++) {
+  let best = minSize;
+  for (let iter = 0; iter < 7; iter++) {
     const mid = Math.round(((lo + hi) / 2) * 10) / 10;
     inner.style.fontSize = `${mid}pt`;
     if (overflows()) {
@@ -129,13 +144,14 @@ export function computeAutoFit(
   }
   inner.style.fontSize = `${best}pt`;
   const stillOver = overflows();
-  storeFitCache(cacheKey, best, stillOver);
-  return stillOver;
+  const scale = Math.min(1, Math.round((best / baseSize) * 100) / 100);
+  if (cacheKey) storeFitCache(cacheKey, best, stillOver, scale);
+  return { over: stillOver, scale };
 }
 
-function storeFitCache(key: string, size: number, over: boolean) {
+function storeFitCache(key: string, size: number, over: boolean, scale: number) {
   if (fitSizeCache.size > 400) fitSizeCache.clear();
-  fitSizeCache.set(key, { size, over });
+  fitSizeCache.set(key, { size, over, scale });
 }
 
 export function clearFitCache() {

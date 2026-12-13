@@ -33,6 +33,11 @@ export type TextFieldBind =
   | 'coverVerseRef'
   | 'orderMotto';
 
+export interface FitStatus {
+  over: boolean;
+  scale: number; // 0.5..1.0
+}
+
 export interface StudioEl {
   id: string;
   name: string;
@@ -71,6 +76,7 @@ export interface StudioEl {
   padX: number; // mm
   padY: number; // mm
   autoFit: boolean;
+  minScale?: number; // 최소 자동 축소 비율 (기본 0.66 = 66%)
 
   // Specifics
   iconId?: string;
@@ -167,9 +173,8 @@ export interface StaffMember {
   phone: string;
 }
 
-export interface BulletinData {
-  date: string; // YYYY-MM-DD
-  issue: string; // e.g. 2026-50
+/** 교회 고정 정보 (모든 주차 주보가 공유) */
+export interface ChurchInfoData {
   churchName: string;
   denomination: string;
   yearTitle: string;
@@ -182,6 +187,21 @@ export interface BulletinData {
   fax: string;
   publicUrl: string;
   youtubeUrl: string;
+  worshipTimes: WorshipTime[];
+  accounts: BankAccount[];
+  staff: StaffMember[];
+  vision: {
+    heading: string;
+    intro: string;
+    goals: string[];
+  };
+}
+
+/** 매주 따로 보관되는 주차별 주보 내용 */
+export interface WeeklyBulletin {
+  id: string;
+  date: string; // YYYY-MM-DD
+  issue: string; // 예: 2026-50, 제 50호 등 형식 무관
   sermon: {
     series: string;
     title: string;
@@ -192,19 +212,15 @@ export interface BulletinData {
   news: NewsGroup[];
   serveNext: PairRow[];
   cleaning: PairRow[];
-  worshipTimes: WorshipTime[];
-  accounts: BankAccount[];
-  staff: StaffMember[];
-  vision: {
-    heading: string;
-    intro: string;
-    goals: string[];
-  };
   message: {
     title: string;
     body: string;
   };
+  updatedAt: number;
 }
+
+/** 렌더링/편집용 통합 뷰 (church 고정 정보 + 현재 주보 내용) */
+export type BulletinData = ChurchInfoData & Omit<WeeklyBulletin, 'id' | 'updatedAt'>;
 
 export interface UploadedAsset {
   id: string;
@@ -225,10 +241,17 @@ export interface StudioDoc {
   backOffsetY: number; // mm
   palette: string[];
   pages: StudioPage[];
+  /** 분리된 교회 고정 정보 + 주차별 주보 배열 */
+  church: ChurchInfoData;
+  bulletins: WeeklyBulletin[];
+  activeBulletinId: string;
+  /** 하위 호환 및 렌더링용 통합 뷰 (church + activeBulletin) */
   data: BulletinData;
   uploads: UploadedAsset[];
   customTemplates?: SavedTemplate[];
+  /** @deprecated 구버전 마이그레이션용 */
   issues?: WeeklyIssue[];
+  /** @deprecated 구버전 마이그레이션용 */
   activeIssueId?: string;
   updatedAt: number;
 }

@@ -1,4 +1,11 @@
-import { createEl, defaultBulletinData, SHEET_H, SHEET_W } from './store';
+import {
+  createEl,
+  defaultBulletinData,
+  extractChurchInfo,
+  extractWeeklyBulletin,
+  SHEET_H,
+  SHEET_W,
+} from './store';
 import type { BulletinData, StudioDoc, StudioEl, StudioPage } from './types';
 
 export interface TemplatePreset {
@@ -760,11 +767,12 @@ export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
   const tpl = TEMPLATES.find((t) => t.id === templateId) ?? TEMPLATES[0];
   const { pages, palette } = tpl.build(data);
   const now = Date.now();
-  const firstId = 'issue-1';
-  const title = `${data.date} 주일예배 주보`;
+  const firstId = 'b-1';
+  const church = extractChurchInfo(data);
+  const firstBulletin = extractWeeklyBulletin(data, firstId, now);
   return {
     version: 1,
-    title,
+    title: `${data.date} 주일예배 주보`,
     templateId: tpl.id,
     format: 'trifold-a4',
     foldWidths: [97, 100, 100],
@@ -773,23 +781,12 @@ export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
     backOffsetY: 0,
     palette,
     pages,
+    church,
+    bulletins: [firstBulletin],
+    activeBulletinId: firstId,
     data,
     uploads: [],
     customTemplates: [],
-    activeIssueId: firstId,
-    issues: [
-      {
-        id: firstId,
-        date: data.date,
-        issue: data.issue,
-        title,
-        templateId: tpl.id,
-        palette,
-        pages,
-        data,
-        updatedAt: now,
-      },
-    ],
     updatedAt: now,
   };
 }

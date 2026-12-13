@@ -1,11 +1,13 @@
 import { memo, useRef, useState } from 'react';
 import { COVER_ARTWORKS } from '../artwork';
 import { CHURCH_ICONS, ChurchIcon, UiIcon } from '../icons';
+import { isRenderableImage } from '../idb';
 import { createEl, r1, readAndResizeImage, uid } from '../store';
 import { TEMPLATES } from '../templates';
 import {
   DATA_KIND_LABELS,
   type DataKind,
+  type FitStatus,
   type StudioDoc,
   type StudioEl,
   type StudioPage,
@@ -20,7 +22,7 @@ interface LeftStudioPanelProps {
   doc: StudioDoc;
   page: StudioPage;
   selectedIds: string[];
-  overflowMap: Record<string, boolean>;
+  fitMap: Record<string, FitStatus>;
   onApplyTemplate: (templateId: string) => void;
   onSwapPalette: (templateId: string) => void;
   onSaveCustomTemplate: (name: string, season: string) => void;
@@ -65,7 +67,7 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
   doc,
   page,
   selectedIds,
-  overflowMap,
+  fitMap,
   onApplyTemplate,
   onSwapPalette,
   onSaveCustomTemplate,
@@ -704,7 +706,7 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
                 {doc.uploads.map((asset) => (
                   <div key={asset.id} className="upload-item">
                     <button type="button" className="upload-thumb" onClick={() => placeAsset(asset)} title="캔버스에 추가">
-                      <img src={asset.src} alt={asset.name} />
+                      {isRenderableImage(asset.src) ? <img src={asset.src} alt={asset.name} /> : <span>로딩 중…</span>}
                     </button>
                     <div className="upload-actions">
                       <button type="button" onClick={() => placeAsset(asset)}>
@@ -733,7 +735,9 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
             <ul className="layer-list">
               {[...page.elements].reverse().map((el) => {
                 const active = selectedIds.includes(el.id);
-                const over = !!overflowMap[el.id];
+                const fit = fitMap[el.id];
+                const over = !!fit?.over;
+                const shrunk = !over && !!fit && fit.scale < 0.99;
                 return (
                   <li key={el.id} className={`layer-row${active ? ' active' : ''}${el.hidden ? ' is-hidden' : ''}`}>
                     <button
@@ -753,7 +757,13 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
                       <span className="layer-name">
                         {el.name || el.text.slice(0, 14) || el.type}
                       </span>
-                      {over && <span className="layer-over-dot" title="내용 넘침" />}
+                      {over && <span className="layer-over-dot" title="칸 넘침" />}
+                      {shrunk && (
+                        <span
+                          className="layer-shrunk-dot"
+                          title={`자동 축소 ${Math.round(fit.scale * 100)}%`}
+                        />
+                      )}
                     </button>
                     <div className="layer-btns">
                       <button

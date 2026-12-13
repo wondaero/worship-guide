@@ -611,6 +611,19 @@ export const RightInspector = memo(function RightInspector({
             />
             <span>내용이 넘치면 글자 크기 자동 축소</span>
           </label>
+          {el.autoFit && (
+            <label className="slider-field mt-6">
+              <span>최소 축소 하한 {Math.round((el.minScale ?? 0.66) * 100)}% (이하면 넘침 경고)</span>
+              <input
+                type="range"
+                min={50}
+                max={95}
+                step={2}
+                value={Math.round((el.minScale ?? 0.66) * 100)}
+                onChange={(e) => onPatchEl({ minScale: +e.target.value / 100 }, 'minscale')}
+              />
+            </label>
+          )}
         </section>
       )}
 

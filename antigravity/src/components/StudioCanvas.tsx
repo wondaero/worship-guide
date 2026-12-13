@@ -1,8 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { UiIcon } from '../icons';
+import { isRenderableImage } from '../idb';
 import { recordInteractionCost, subscribePerf, type PerfSnapshot } from '../perf';
 import { PX_MM, r1, SHEET_H, SHEET_W } from '../store';
-import type { StudioDoc, StudioEl, StudioPage } from '../types';
+import type { FitStatus, StudioDoc, StudioEl, StudioPage } from '../types';
 import { ElementNode } from './ElementNode';
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -37,8 +38,8 @@ interface StudioCanvasProps {
   snapEnabled?: boolean;
   zoom: number | null;
   onZoomChange: (z: number | null) => void;
-  overflowMap: Record<string, boolean>;
-  onOverflow: (id: string, over: boolean) => void;
+  fitMap: Record<string, FitStatus>;
+  onFitChange: (id: string, status: FitStatus) => void;
   weeklyMode?: boolean;
   onWeeklyPickElement?: (el: StudioEl) => void;
   onCommitTextElement?: (id: string, text: string) => void;
@@ -191,8 +192,8 @@ export const StudioCanvas = memo(function StudioCanvas({
   snapEnabled = true,
   zoom,
   onZoomChange,
-  overflowMap,
-  onOverflow,
+  fitMap,
+  onFitChange,
   weeklyMode = false,
   onWeeklyPickElement,
   onCommitTextElement,
@@ -491,6 +492,7 @@ export const StudioCanvas = memo(function StudioCanvas({
     let rafId = 0;
     let latestEv: PointerEvent | null = null;
     interactingRef.current = true;
+    document.body.dataset.interacting = '1';
     hideHover();
 
     const move = (ev: PointerEvent) => {
@@ -513,6 +515,7 @@ export const StudioCanvas = memo(function StudioCanvas({
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       interactingRef.current = false;
+      delete document.body.dataset.interacting;
       onEnd(latestEv ?? ev);
     };
 
@@ -984,8 +987,15 @@ export const StudioCanvas = memo(function StudioCanvas({
   const selBounds = selectedEls.length > 0 ? unionBox(selectedEls) : null;
   const singleSel = selectedEls.length === 1 ? selectedEls[0] : null;
   const overflowEls = useMemo(
-    () => page.elements.filter((e) => overflowMap[e.id] && !e.hidden),
-    [page.elements, overflowMap],
+    () => page.elements.filter((e) => fitMap[e.id]?.over && !e.hidden),
+    [page.elements, fitMap],
+  );
+  const shrunkEls = useMemo(
+    () => page.elements.filter((e) => {
+      const f = fitMap[e.id];
+      return !!f && !f.over && f.scale < 0.99 && !e.hidden;
+    }),
+    [page.elements, fitMap],
   );
 
   const scaledW = SHEET_W * PX_MM * scale;
@@ -993,14 +1003,26 @@ export const StudioCanvas = memo(function StudioCanvas({
 
   return (
     <div className="canvas-shell">
-      {overflowEls.length > 0 && (
-        <div className="canvas-banner">
-          <span>
-            내용이 영역을 넘친 블록이 {overflowEls.length}개 있습니다. 크기를 넓히거나 우측에서 자동 축소를 확인하세요.
-          </span>
-          <button type="button" onClick={() => onSelect(overflowEls.map((x) => x.id))}>
-            넘친 요소 선택
-          </button>
+      {(overflowEls.length > 0 || shrunkEls.length > 0) && (
+        <div className={`canvas-banner${overflowEls.length > 0 ? ' is-error' : ' is-shrunk'}`}>
+          <div className="banner-msgs">
+            {overflowEls.length > 0 && (
+              <span className="banner-over">
+                넘침 경고 {overflowEls.length}개 (최소 축소 하한 도달 — 내용을 줄이거나 칸을 넓혀 주세요)
+              </span>
+            )}
+            {shrunkEls.length > 0 && (
+              <span className="banner-shrink">
+                자동 축소 {shrunkEls.length}개 (
+                {shrunkEls.map((e) => `${e.name} ${Math.round((fitMap[e.id]?.scale ?? 1) * 100)}%`).join(', ')})
+              </span>
+            )}
+          </div>
+          {overflowEls.length > 0 && (
+            <button type="button" onClick={() => onSelect(overflowEls.map((x) => x.id))}>
+              넘친 요소 선택
+            </button>
+          )}
         </div>
       )}
 
@@ -1042,7 +1064,7 @@ export const StudioCanvas = memo(function StudioCanvas({
                 onDoubleClick={onSheetDoubleClick}
                 onContextMenu={onSheetContextMenu}
               >
-                {page.bgImage && (
+                {isRenderableImage(page.bgImage) && (
                   <div
                     className="sheet-bg-img"
                     style={{
@@ -1063,7 +1085,7 @@ export const StudioCanvas = memo(function StudioCanvas({
                       isEditing={editingId === el.id}
                       onCommitText={handleCommitInlineText}
                       onStopEdit={() => setEditingId(null)}
-                      onOverflow={onOverflow}
+                      onFitChange={onFitChange}
                     />
                   ))}
                 </div>
@@ -1075,17 +1097,45 @@ export const StudioCanvas = memo(function StudioCanvas({
                   <div className="guide-safe" style={{ inset: `${doc.safeMargin}mm` }} />
                 )}
 
-                {overflowEls.map((e) => (
-                  <div
-                    key={`ov-${e.id}`}
-                    className="guide-overflow"
-                    style={{
-                      transform: `translate3d(${e.x}mm, ${e.y}mm, 0)`,
-                      width: `${e.w}mm`,
-                      height: `${e.h}mm`,
-                    }}
-                  />
-                ))}
+                {/* Amber badges for auto-shrunk blocks */}
+                {shrunkEls.map((e) => {
+                  const pct = Math.round((fitMap[e.id]?.scale ?? 1) * 100);
+                  return (
+                    <div
+                      key={`sh-${e.id}`}
+                      className="guide-shrunk"
+                      style={{
+                        transform: `translate3d(${e.x}mm, ${e.y}mm, 0)`,
+                        width: `${e.w}mm`,
+                        height: `${e.h}mm`,
+                      }}
+                    >
+                      <span className="fit-chip shrunk" style={{ transform: `scale(${1 / scale})` }}>
+                        자동 축소 {pct}%
+                      </span>
+                    </div>
+                  );
+                })}
+
+                {/* Red badges for overflowing blocks (hit minimum scale floor) */}
+                {overflowEls.map((e) => {
+                  const pct = Math.round((fitMap[e.id]?.scale ?? 1) * 100);
+                  return (
+                    <div
+                      key={`ov-${e.id}`}
+                      className="guide-overflow"
+                      style={{
+                        transform: `translate3d(${e.x}mm, ${e.y}mm, 0)`,
+                        width: `${e.w}mm`,
+                        height: `${e.h}mm`,
+                      }}
+                    >
+                      <span className="fit-chip over" style={{ transform: `scale(${1 / scale})` }}>
+                        넘침 ({pct}%)
+                      </span>
+                    </div>
+                  );
+                })}
 
                 {/* Permanent Imperative Overlays (0 React renders during hover/snap/marquee/HUD!) */}
                 <div className="paper-crop-ring" />

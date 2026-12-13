@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { addDays, uid } from '../store';
+import { uid } from '../store';
 import type { BulletinData, OrderRow, ServiceBlock } from '../types';
 
 type ContentTab = 'basic' | 'order' | 'news' | 'serve' | 'essay' | 'church';
@@ -16,26 +16,17 @@ const TABS: [ContentTab, string][] = [
 interface ContentDrawerProps {
   data: BulletinData;
   onChange: (next: BulletinData) => void;
+  onCreateNextWeek: () => void;
   onClose: () => void;
 }
 
-export function ContentDrawer({ data, onChange, onClose }: ContentDrawerProps) {
+export function ContentDrawer({ data, onChange, onCreateNextWeek, onClose }: ContentDrawerProps) {
   const [tab, setTab] = useState<ContentTab>('basic');
 
   const patch = (fn: (draft: BulletinData) => void) => {
     const next = structuredClone(data);
     fn(next);
     onChange(next);
-  };
-
-  const advanceNextWeek = () => {
-    patch((d) => {
-      d.date = addDays(d.date, 7);
-      const m = d.issue.match(/^(\d{4})-(\d+)$/);
-      if (m) {
-        d.issue = `${m[1]}-${String(Number(m[2]) + 1).padStart(2, '0')}`;
-      }
-    });
   };
 
   return (
@@ -47,8 +38,8 @@ export function ContentDrawer({ data, onChange, onClose }: ContentDrawerProps) {
             <p>여기서 수정하면 캔버스의 모든 연동 블록과 표지 정보가 실시간으로 바뀝니다.</p>
           </div>
           <div className="cd-head-actions">
-            <button type="button" className="btn-sm" onClick={advanceNextWeek}>
-              +7일 다음 주 날짜로
+            <button type="button" className="btn-sm" onClick={onCreateNextWeek}>
+              + 다음 주 주보 만들기
             </button>
             <button type="button" className="cd-close" onClick={onClose} aria-label="닫기">
               ×

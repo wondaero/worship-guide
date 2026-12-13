@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { UiIcon } from '../icons';
+import { isRenderableImage } from '../idb';
 import { PX_MM, SHEET_H, SHEET_W } from '../store';
 import type { StudioDoc } from '../types';
 import { ElementNode } from './ElementNode';
@@ -85,7 +86,7 @@ export function PrintProofModal({ doc, onPatchDoc, onPrintNow, onClose }: PrintP
                     transformOrigin: '0 0',
                   }}
                 >
-                  {p.bgImage && (
+                  {isRenderableImage(p.bgImage) && (
                     <div
                       className="sheet-bg-img"
                       style={{ backgroundImage: `url(${p.bgImage})`, opacity: p.bgImageOpacity ?? 0.25 }}

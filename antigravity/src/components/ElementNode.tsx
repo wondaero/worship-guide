@@ -1,7 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { ChurchIcon } from '../icons';
-import { computeAutoFit, ensureFontLoaded } from '../perf';
-import { fontCss, type BulletinData, type StudioEl } from '../types';
+import { isRenderableImage } from '../idb';
+import { clearFitCache, computeAutoFit, ensureFontLoaded } from '../perf';
+import { fontCss, type BulletinData, type FitStatus, type StudioEl } from '../types';
 import { DataBlockView, QrCodeImg } from './DataRenderer';
 
 const VALIGN: Record<StudioEl['valign'], string> = {
@@ -16,7 +17,7 @@ interface Props {
   isEditing?: boolean;
   onCommitText?: (id: string, text: string) => void;
   onStopEdit?: () => void;
-  onOverflow?: (id: string, over: boolean) => void;
+  onFitChange?: (id: string, status: FitStatus) => void;
   interactive?: boolean;
 }
 
@@ -26,7 +27,7 @@ export const ElementNode = memo(function ElementNode({
   isEditing = false,
   onCommitText,
   onStopEdit,
-  onOverflow,
+  onFitChange,
   interactive = true,
 }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
@@ -45,8 +46,9 @@ export const ElementNode = memo(function ElementNode({
   }, [isEditing]);
 
   const resolvedText = el.type === 'text' && el.dataField ? data[el.dataField] : el.text;
+  const minScale = el.minScale ?? 0.66;
 
-  // O(log N) binary-search auto-fit with memoized cache key (max 6 layout reads, 0 on cache hit)
+  // O(log N) binary-search auto-fit + document.fonts.ready + ResizeObserver (skipped mid-drag)
   useLayoutEffect(() => {
     if (el.type !== 'text' && el.type !== 'data') return;
     if (isEditing) return;
@@ -54,14 +56,66 @@ export const ElementNode = memo(function ElementNode({
     const inner = innerRef.current;
     if (!box || !inner) return;
 
+    let alive = true;
     const contentSig =
       el.type === 'text'
         ? resolvedText
-        : `${el.dataKind}:${data.date}:${data.sermon.title}:${data.news.length}:${data.services.length}:${data.message.body.length}:${data.worshipTimes.length}:${data.serveNext.length}:${data.cleaning.length}:${data.accounts.length}:${data.vision.goals.length}`;
-    const cacheKey = `${el.type}|${el.w}|${el.h}|${el.fontSize}|${el.font}|${el.lineHeight}|${el.letterSpacing}|${el.padX}|${el.padY}|${el.autoFit ? 1 : 0}|${contentSig}`;
+        : [
+            el.dataKind,
+            data.date,
+            data.issue,
+            data.sermon.title,
+            data.sermon.scripture,
+            data.news.map((n) => `${n.title.length}:${n.body.length}:${n.numbered ? 1 : 0}`).join(','),
+            data.services.map((s) => `${s.name}:${s.rows.length}`).join(','),
+            data.message.title.length,
+            data.message.body.length,
+            data.worshipTimes.length,
+            data.serveNext.length,
+            data.cleaning.length,
+            data.accounts.length,
+            data.vision.goals.length,
+          ].join('|');
 
-    const over = computeAutoFit(box, inner, el.fontSize, el.autoFit, cacheKey);
-    onOverflow?.(el.id, over);
+    const measureNow = (bypassCache = false) => {
+      if (!alive || !boxRef.current || !innerRef.current) return;
+      const b = boxRef.current;
+      const inn = innerRef.current;
+      const cacheKey = bypassCache
+        ? undefined
+        : `${el.type}|${el.w}|${el.h}|${b.clientWidth}|${b.clientHeight}|${el.fontSize}|${el.font}|${el.lineHeight}|${el.letterSpacing}|${el.padX}|${el.padY}|${el.autoFit ? 1 : 0}|${minScale}|${contentSig}`;
+      const status = computeAutoFit(b, inn, el.fontSize, el.autoFit, minScale, cacheKey);
+      onFitChange?.(el.id, status);
+    };
+
+    measureNow(false);
+
+    // Re-measure once web fonts finish loading (prevents wrong initial overflow verdict)
+    document.fonts?.ready.then(() => {
+      if (!alive) return;
+      clearFitCache();
+      measureNow(true);
+    });
+
+    // Re-measure when box dimensions actually change (skipping active drag/resize)
+    let lastW = box.clientWidth;
+    let lastH = box.clientHeight;
+    const ro = new ResizeObserver(() => {
+      if (!alive || document.body.dataset.interacting === '1') return;
+      const b = boxRef.current;
+      if (!b) return;
+      if (b.clientWidth !== lastW || b.clientHeight !== lastH) {
+        lastW = b.clientWidth;
+        lastH = b.clientHeight;
+        measureNow(true);
+      }
+    });
+    ro.observe(box);
+
+    return () => {
+      alive = false;
+      ro.disconnect();
+    };
   }, [
     el.id,
     el.type,
@@ -76,9 +130,10 @@ export const ElementNode = memo(function ElementNode({
     resolvedText,
     el.dataKind,
     el.autoFit,
+    minScale,
     data,
     isEditing,
-    onOverflow,
+    onFitChange,
   ]);
 
   if (el.hidden) return null;
@@ -140,7 +195,7 @@ export const ElementNode = memo(function ElementNode({
     case 'image':
       content = (
         <div className="st-img-wrap" style={boxVisual}>
-          {el.src ? (
+          {isRenderableImage(el.src) ? (
             <img
               src={el.src}
               alt={el.name}
@@ -252,7 +307,7 @@ export const ElementNode = memo(function ElementNode({
               el={child}
               data={data}
               interactive={false}
-              onOverflow={onOverflow}
+              onFitChange={onFitChange}
             />
           ))}
         </div>

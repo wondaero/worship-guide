@@ -1,5 +1,11 @@
-import { idbLoadDoc, idbSaveDoc } from './idb';
-import type { BulletinData, StudioDoc, StudioEl } from './types';
+import {
+  dehydrateDocImages,
+  getStorageSummary,
+  hydrateDocImages,
+  idbLoadDoc,
+  idbSaveDocWithImages,
+} from './idb';
+import type { BulletinData, ChurchInfoData, StudioDoc, StudioEl, WeeklyBulletin } from './types';
 
 export const SHEET_W = 297;
 export const SHEET_H = 210;
@@ -279,6 +285,108 @@ export function addDays(dateStr: string, days: number): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
+/** 형식 무관하게 호수 문자열의 마지막 숫자를 +1 증가시킨다 (예: "2026-50"→"2026-51", "제 50호"→"제 51호", "Vol.09"→"Vol.10") */
+export function incrementIssueNumber(issue: string, nextDate: string): string {
+  const trimmed = issue.trim();
+  if (!trimmed) {
+    const [y, m, d] = nextDate.split('-').map(Number);
+    const t = new Date(y, m - 1, d);
+    const jan1 = new Date(y, 0, 1);
+    const firstSun = new Date(y, 0, 1 + ((7 - jan1.getDay()) % 7));
+    const w = Math.floor((t.getTime() - firstSun.getTime()) / (7 * 864e5)) + 1;
+    return `${y}-${String(Math.max(1, w)).padStart(2, '0')}`;
+  }
+  const replaced = trimmed.replace(/(\d+)(\D*)$/, (_, digits: string, tail: string) => {
+    const nextNum = String(Number(digits) + 1).padStart(digits.length, '0');
+    return `${nextNum}${tail}`;
+  });
+  return replaced !== trimmed ? replaced : `${trimmed}-1`;
+}
+
+export function extractChurchInfo(d: BulletinData): ChurchInfoData {
+  return {
+    churchName: d.churchName,
+    denomination: d.denomination,
+    yearTitle: d.yearTitle,
+    yearLead: d.yearLead,
+    coverVerse: d.coverVerse,
+    coverVerseRef: d.coverVerseRef,
+    orderMotto: d.orderMotto,
+    address: d.address,
+    website: d.website,
+    fax: d.fax,
+    publicUrl: d.publicUrl,
+    youtubeUrl: d.youtubeUrl,
+    worshipTimes: d.worshipTimes,
+    accounts: d.accounts,
+    staff: d.staff,
+    vision: d.vision,
+  };
+}
+
+export function extractWeeklyBulletin(d: BulletinData, id: string, updatedAt = Date.now()): WeeklyBulletin {
+  return {
+    id,
+    date: d.date,
+    issue: d.issue,
+    sermon: d.sermon,
+    services: d.services,
+    news: d.news,
+    serveNext: d.serveNext,
+    cleaning: d.cleaning,
+    message: d.message,
+    updatedAt,
+  };
+}
+
+export function composeBulletinData(church: ChurchInfoData, b: WeeklyBulletin): BulletinData {
+  return {
+    ...church,
+    date: b.date,
+    issue: b.issue,
+    sermon: b.sermon,
+    services: b.services,
+    news: b.news,
+    serveNext: b.serveNext,
+    cleaning: b.cleaning,
+    message: b.message,
+  };
+}
+
+export function sortBulletinsDesc(list: WeeklyBulletin[]): WeeklyBulletin[] {
+  return [...list].sort((a, b) => b.date.localeCompare(a.date) || b.updatedAt - a.updatedAt);
+}
+
+/** 가장 최근 주보를 복사해 날짜 +7일, 호수 +1(형식 무관), 에세이 본문 비움으로 다음 주 주보를 만든다 */
+export function buildNextWeeklyBulletin(bulletins: WeeklyBulletin[]): WeeklyBulletin {
+  const latest = sortBulletinsDesc(bulletins)[0];
+  const src = latest ?? extractWeeklyBulletin(defaultBulletinData(), 'b-1');
+  const nextDate = addDays(src.date, 7);
+  const nextIssue = incrementIssueNumber(src.issue, nextDate);
+  const copy = structuredClone(src);
+  copy.id = `b-${uid()}`;
+  copy.date = nextDate;
+  copy.issue = nextIssue;
+  copy.services.forEach((sv) => {
+    sv.id = uid();
+    sv.rows.forEach((r) => {
+      r.id = uid();
+    });
+  });
+  copy.news.forEach((n) => {
+    n.id = uid();
+  });
+  copy.serveNext.forEach((p) => {
+    p.id = uid();
+  });
+  copy.cleaning.forEach((c) => {
+    c.id = uid();
+  });
+  copy.message = { title: '', body: '' };
+  copy.updatedAt = Date.now();
+  return copy;
+}
+
 const NAME_TO_BIND: Record<string, StudioEl['dataField']> = {
   '올해 주제': 'yearTitle',
   '표어 부제': 'yearLead',
@@ -297,33 +405,62 @@ function backfillBindings(pages: StudioDoc['pages']) {
   }
 }
 
+/** 구버전(data 단독 또는 issues[] 구조)을 church(고정) + bulletins[](주마다) 구조로 손실 없이 자동 마이그레이션 */
 export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
   if (!raw || typeof raw !== 'object') return null;
-  const parsed = raw as StudioDoc;
+  const parsed = raw as Partial<StudioDoc> & { data?: BulletinData };
   if (parsed.version !== 1 || !Array.isArray(parsed.pages)) return null;
+
   backfillBindings(parsed.pages);
-  if (!Array.isArray(parsed.customTemplates)) parsed.customTemplates = [];
-  for (const ct of parsed.customTemplates) backfillBindings(ct.pages);
-  if (!Array.isArray(parsed.issues) || !parsed.issues.length) {
-    const id = parsed.activeIssueId || 'issue-1';
-    parsed.activeIssueId = id;
-    parsed.issues = [
-      {
-        id,
-        date: parsed.data.date,
-        issue: parsed.data.issue,
-        title: parsed.title,
-        templateId: parsed.templateId,
-        palette: parsed.palette,
-        pages: parsed.pages,
-        data: parsed.data,
-        updatedAt: parsed.updatedAt || Date.now(),
-      },
-    ];
+  const customTemplates = Array.isArray(parsed.customTemplates) ? parsed.customTemplates : [];
+  for (const ct of customTemplates) backfillBindings(ct.pages);
+
+  const fallbackData = parsed.data ?? defaultBulletinData();
+  const church: ChurchInfoData = parsed.church ?? extractChurchInfo(fallbackData);
+
+  let bulletins: WeeklyBulletin[];
+  let activeBulletinId: string;
+
+  if (Array.isArray(parsed.bulletins) && parsed.bulletins.length > 0) {
+    bulletins = parsed.bulletins;
+    activeBulletinId =
+      parsed.activeBulletinId && bulletins.some((b) => b.id === parsed.activeBulletinId)
+        ? parsed.activeBulletinId
+        : bulletins[0].id;
+  } else if (Array.isArray(parsed.issues) && parsed.issues.length > 0) {
+    bulletins = parsed.issues.map((it) => extractWeeklyBulletin(it.data, it.id, it.updatedAt));
+    activeBulletinId =
+      parsed.activeIssueId && bulletins.some((b) => b.id === parsed.activeIssueId)
+        ? parsed.activeIssueId
+        : bulletins[0].id;
   } else {
-    for (const it of parsed.issues) backfillBindings(it.pages);
+    const first = extractWeeklyBulletin(fallbackData, 'b-1', parsed.updatedAt || Date.now());
+    bulletins = [first];
+    activeBulletinId = first.id;
   }
-  return parsed;
+
+  const active = bulletins.find((b) => b.id === activeBulletinId) ?? bulletins[0];
+  const data = composeBulletinData(church, active);
+
+  return {
+    version: 1,
+    title: parsed.title || `${active.date} 주일예배 주보`,
+    templateId: parsed.templateId || 'olive-classic',
+    format: parsed.format || 'trifold-a4',
+    foldWidths: parsed.foldWidths || [97, 100, 100],
+    safeMargin: parsed.safeMargin ?? 5,
+    backOffsetX: parsed.backOffsetX ?? 0,
+    backOffsetY: parsed.backOffsetY ?? 0,
+    palette: parsed.palette || ['#6f7548', '#a87d6f', '#f0ebe0', '#2b2a28', '#fbfaf6', '#ffffff'],
+    pages: parsed.pages,
+    church,
+    bulletins,
+    activeBulletinId: active.id,
+    data,
+    uploads: Array.isArray(parsed.uploads) ? parsed.uploads : [],
+    customTemplates,
+    updatedAt: parsed.updatedAt || Date.now(),
+  };
 }
 
 export function loadDoc(): StudioDoc | null {
@@ -339,38 +476,59 @@ export function loadDoc(): StudioDoc | null {
 export async function loadDocAsync(): Promise<StudioDoc | null> {
   const fromIdb = await idbLoadDoc();
   if (fromIdb) return normalizeStudioDoc(fromIdb);
-  return loadDoc();
+  const fromLs = loadDoc();
+  if (!fromLs) return null;
+  const hydrated = await hydrateDocImages(fromLs);
+  return normalizeStudioDoc(hydrated);
 }
 
 let saveTimer: number | null = null;
 let pendingDoc: StudioDoc | null = null;
 let pendingOnError: ((err: string) => void) | null = null;
+let storageUsageListener: ((info: { label: string; totalBytes: number; imageCount: number }) => void) | null = null;
 
-/** Saves full document (including heavy archives & images) to IndexedDB, plus lightweight draft mirror to localStorage */
-export function saveDoc(doc: StudioDoc): string {
-  // 1. Primary unlimited async store in IndexedDB
-  void idbSaveDoc(doc).then((ok) => {
-    if (!ok) {
-      // Fallback to localStorage error reporting only if both fail
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
-        pendingOnError?.('');
-      } catch {
-        pendingOnError?.('브라우저 저장 공간을 확인하거나 JSON으로 백업해 주세요.');
-      }
+export function getStoredDocJsonBytes(): number {
+  try {
+    return (localStorage.getItem(STORAGE_KEY) || '').length;
+  } catch {
+    return 0;
+  }
+}
+
+export function setStorageUsageListener(
+  fn: ((info: { label: string; totalBytes: number; imageCount: number }) => void) | null,
+) {
+  storageUsageListener = fn;
+}
+
+/**
+ * 이미지 원본은 IndexedDB `images` 스토어에 분리 저장하고,
+ * 문서에는 경량 `idb-img://<id>` 참조만 남겨 localStorage/직렬화가 항상 수십 KB 이하(<0.2ms)로 유지된다.
+ */
+export function saveDoc(doc: StudioDoc, onError?: (err: string) => void): string {
+  const { slim, newImages } = dehydrateDocImages(doc);
+  let jsonBytes = 0;
+  let lsErr = '';
+
+  try {
+    const serialized = JSON.stringify(slim);
+    jsonBytes = serialized.length;
+    localStorage.setItem(STORAGE_KEY, serialized);
+  } catch {
+    lsErr = '브라우저 저장 공간이 부족합니다. 불필요한 데이터를 정리하거나 JSON으로 백업해 주세요.';
+  }
+
+  void idbSaveDocWithImages(slim, newImages).then((ok) => {
+    if (!ok && lsErr) {
+      onError?.(lsErr);
+    } else if (ok) {
+      onError?.('');
+    }
+    if (storageUsageListener) {
+      void getStorageSummary(jsonBytes).then((info) => storageUsageListener?.(info));
     }
   });
-  // 2. Best-effort fast mirror in localStorage (skip heavy uploads/archive if it exceeds 5MB quota)
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
-  } catch {
-    try {
-      const lite: StudioDoc = { ...doc, uploads: [], issues: doc.issues?.slice(0, 1) };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(lite));
-    } catch {
-      // IndexedDB holds the full copy safely
-    }
-  }
+
   return '';
 }
 
@@ -381,14 +539,14 @@ export function flushPendingSave() {
   }
   if (!pendingDoc) return;
   const doc = pendingDoc;
-  const cb = pendingOnError;
+  const cb = pendingOnError ?? undefined;
   pendingDoc = null;
   pendingOnError = null;
-  const err = saveDoc(doc);
-  cb?.(err);
+  const err = saveDoc(doc, cb);
+  if (err) cb?.(err);
 }
 
-/** Non-blocking debounced persistence using requestIdleCallback + IndexedDB so edits stay <1ms */
+/** Non-blocking 300ms debounced persistence + IndexedDB image separation */
 export function scheduleSaveDoc(doc: StudioDoc, onError?: (err: string) => void) {
   pendingDoc = doc;
   pendingOnError = onError ?? null;
