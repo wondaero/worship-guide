@@ -19,6 +19,7 @@ export function Sheets({ b, theme, settings: s, qrUrl }: Props) {
   const inner = [...outer].reverse();
   const cls = `sheet${p.guides ? ' guides' : ''}`;
   const tv = themeVars(theme);
+  const safe = p.guides && p.safe ? <div className="safe" style={{ inset: `${p.safe}mm` }} /> : null;
 
   return (
     <div className="sheets">
@@ -34,6 +35,7 @@ export function Sheets({ b, theme, settings: s, qrUrl }: Props) {
             <Cover b={b} s={s} qrBase={qrUrl} />
           </Panel>
         </div>
+        {safe}
       </div>
       <div className={cls} style={tv}>
         <div className="sheet-row" style={{ transform: `translate(${p.offsetX}mm, ${p.offsetY}mm)` }}>
@@ -47,6 +49,7 @@ export function Sheets({ b, theme, settings: s, qrUrl }: Props) {
             <Message b={b} s={s} />
           </Panel>
         </div>
+        {safe}
       </div>
     </div>
   );

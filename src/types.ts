@@ -107,6 +107,8 @@ export interface Settings {
     offsetX: number;
     offsetY: number;
     guides: boolean;
+    /** 프린터가 못 찍는 가장자리(mm). 화면에 안전선으로만 표시 */
+    safe?: number;
   };
 }
 

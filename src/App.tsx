@@ -4,6 +4,7 @@ import { AdminHome } from './components/Admin';
 import { Editor } from './components/Editor';
 import { PrintPage } from './components/PrintPage';
 import { SettingsPage } from './components/SettingsPage';
+import { PrintTest } from './components/PrintTest';
 
 /**
  * 해시 라우팅 (정적 호스팅에서 그대로 동작)
@@ -32,6 +33,7 @@ export default function App() {
   }, [h]);
   if (h === 'admin') return <AdminHome />;
   if (h === 'settings') return <SettingsPage />;
+  if (h === 'print-test') return <PrintTest />;
   if (h.startsWith('edit-')) return <Editor id={h.slice(5)} />;
   if (h.startsWith('print-')) return <PrintPage id={h.slice(6)} />;
   if (h.startsWith('b-')) return <Viewer date={h.slice(2)} />;

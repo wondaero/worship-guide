@@ -254,6 +254,33 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
 .v-past a { display: block; padding: 10px 0; color: var(--muted); }
 .v-foot { display: flex; justify-content: space-between; padding: 20px 22px 40px; font-size: 13px; color: var(--muted); }
 
+/* 안전선 (화면 전용) */
+.safe { position: absolute; border: .3mm dashed #e0453a; pointer-events: none; z-index: 3; }
+
+/* 여백 측정 페이지 */
+.test { color: #000; font-size: 7pt; }
+.ruler { position: absolute; }
+.r-top, .r-bottom { left: 50%; width: 60mm; margin-left: -30mm; top: 0; bottom: 0; }
+.r-left, .r-right { top: 50%; height: 60mm; margin-top: -30mm; left: 0; right: 0; }
+.tick { position: absolute; background: #000; }
+.r-top .tick, .r-bottom .tick { left: 0; height: .15mm; }
+.r-left .tick, .r-right .tick { top: 0; width: .15mm; }
+.tick.major { background: #c00; }
+.tick span { position: absolute; font-size: 6pt; line-height: 1; white-space: nowrap; }
+.r-top .tick span, .r-bottom .tick span { left: calc(100% + .8mm); top: -1mm; }
+.r-left .tick span, .r-right .tick span { top: calc(100% + .8mm); left: -1mm; }
+.cross { position: absolute; inset: 0; }
+.cx { position: absolute; left: 0; right: 0; top: 50%; height: .15mm; background: #000; }
+.cy { position: absolute; top: 0; bottom: 0; left: 50%; width: .15mm; background: #000; }
+.ct-x, .ct-y { position: absolute; background: #000; }
+.ct-x { top: calc(50% - 1.5mm); height: 3mm; width: .15mm; }
+.ct-y { left: calc(50% - 1.5mm); width: 3mm; height: .15mm; }
+.ct-x.major { top: calc(50% - 3mm); height: 6mm; background: #c00; }
+.ct-y.major { left: calc(50% - 3mm); width: 6mm; background: #c00; }
+.test-note { position: absolute; left: 50%; top: 66%; transform: translateX(-50%); width: 120mm; text-align: center; font-size: 9pt; }
+.test-note b { font-size: 14pt; display: block; margin-bottom: 2mm; }
+.test-note p { margin: 0 0 1mm; }
+
 /* ---------- 실제 인쇄 ---------- */
 @page { size: A4 landscape; margin: 0; }
 @media print {
@@ -263,5 +290,5 @@ input[type=range] { width: 100%; accent-color: var(--brand); }
   .sheets { display: block; }
   .print-area .sheet { box-shadow: none; margin: 0; break-after: page; page-break-after: always; }
   .print-area .sheet:last-child { break-after: auto; page-break-after: auto; }
-  .guides .panel + .panel::after { display: none; }
+  .guides .panel + .panel::after, .safe { display: none; }
 }

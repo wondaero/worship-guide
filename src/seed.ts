@@ -145,7 +145,7 @@ export function seed(): Db {
         order: { ko: '예배 순서', en: 'WORSHIP' },
         message: { ko: '말씀 에세이', en: 'MESSAGE' },
       },
-      print: { outer: [97, 100, 100], offsetX: 0, offsetY: 0, guides: true },
+      print: { outer: [97, 100, 100], offsetX: 0, offsetY: 0, guides: true, safe: 0 },
     },
     themes: structuredClone(PRESET_THEMES),
     bulletins: [sample],
