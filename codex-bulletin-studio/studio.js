@@ -57,24 +57,37 @@ function sample(){
  ]}]}
 }
 const key='codex-bulletin-studio.v1'
+let weekly=false
 let doc=sample(), page=0, selected=doc.pages[0].items.length-4, zoom=1, manual=null
 try{const data=localStorage.getItem(key); if(data){doc=JSON.parse(data);selected=-1}}catch{}
 const current=()=>doc.pages[page], list=()=>current().items, item=()=>list()[selected]
 const past=[],future=[]
-function snapshot(){return {doc:structuredClone(doc),page,selected}}
+function snapshot(){return {doc:{...doc,pages:doc.pages.map(p=>({...p,items:p.items.map(o=>({...o}))}))},page,selected}}
 function remember(){
  past.push(snapshot())
  if(past.length>45)past.shift()
  future.length=0
 }
+let pendingSave
 function save(){
+ clearTimeout(pendingSave)
+ $('status').textContent='저장 중…'
+ pendingSave=setTimeout(flush,250)
+}
+function flush(){
+ if(!pendingSave)return
+ clearTimeout(pendingSave)
+ pendingSave=null
  try{localStorage.setItem(key,JSON.stringify(doc));$('status').textContent='✓  자동 저장됨'}
  catch{$('status').textContent='저장 실패 · 용량 확인'}
 }
+window.addEventListener('pagehide',flush)
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flush()})
 function historyStep(from,to){
  if(!from.length)return
  to.push(snapshot())
  ;({doc,page,selected}=from.pop())
+ doc.weekly=weekly
  render()
 }
 $('undo').onclick=()=>historyStep(past,future)
@@ -95,14 +108,24 @@ function paint(sheet,p,edit=false){
   style(n,o)
   if(o.type==='text')n.textContent=o.text
   if(o.type==='image'){const img=new Image();img.src=o.src;n.append(img)}
-  if(edit){
+  if(edit&&weekly&&o.type==='text'){
+   n.classList.add('editable')
+   n.onclick=()=>{
+    const input=$('weekly-'+i)
+    input.focus()
+    input.scrollIntoView({block:'nearest'})
+    input.select()
+   }
+  }
+  if(edit&&!weekly){
    n.onpointerdown=e=>{if(!n.isContentEditable)drag(e,i,n,false)}
    if(o.type==='text')n.ondblclick=()=>{
     n.contentEditable='plaintext-only';n.focus()
     n.onblur=()=>{
      if(o.text!==n.innerText){remember();o.text=n.innerText}
      n.removeAttribute('contenteditable')
-     save();if(selected===i)panels()
+     syncItem(i)
+     if(selected===i && $('props').querySelector('textarea'))$('props').querySelector('textarea').value=o.text
     }
    }
   }
@@ -122,19 +145,31 @@ function mark(){
  n.classList.add('selected')
  const h=document.createElement('div')
  h.className='handle'
- h.style.left=Math.min(1172,o.x+o.w-8)+'px'
- h.style.top=Math.min(824,o.y+o.h-8)+'px'
+ positionHandle(h,o)
  h.onpointerdown=e=>drag(e,selected,n,true)
  $('paper').append(h)
 }
+function positionHandle(h,o){
+ h.style.left=Math.min(1172,o.x+o.w-8)+'px'
+ h.style.top=Math.min(824,o.y+o.h-8)+'px'
+}
 function clamp(v,max,min=0){return Math.max(min,Math.min(max,Math.round(v)))}
+let dragging=false
 function drag(e,i,n,resize){
- if(e.button!==0)return
- selected=i
- mark();panels()
+ if(e.button!==0||dragging)return
+ dragging=true
+ if(selected!==i)selectItem(i)
  const o=item(),start={...o}
- let moved=false
+ let moved=false,frame=0
+ const handle=$('paper').querySelector('.handle')
+ function draw(){
+  frame=0
+  if(resize)style(n,o)
+  else n.style.transform='translate('+(o.x-start.x)+'px,'+(o.y-start.y)+'px)'
+  positionHandle(handle,o)
+ }
  function move(ev){
+  if(ev.pointerId!==e.pointerId)return
   const dx=(ev.clientX-e.clientX)/zoom,dy=(ev.clientY-e.clientY)/zoom
   if(!moved&&Math.hypot(dx,dy)<3)return
   if(!moved){remember();moved=true}
@@ -145,14 +180,24 @@ function drag(e,i,n,resize){
    o.x=clamp(start.x+dx,1188-o.w)
    o.y=clamp(start.y+dy,840-o.h)
   }
-  style(n,o);mark()
+  if(!frame)frame=requestAnimationFrame(draw)
  }
- function end(){
+ function end(ev){
+  if(ev.type!=='blur'&&ev.pointerId!==e.pointerId)return
+  window.removeEventListener('blur',end)
+  dragging=false
   window.removeEventListener('pointermove',move)
   window.removeEventListener('pointerup',end)
   window.removeEventListener('pointercancel',end)
-  if(moved)render()
+  if(moved){
+   cancelAnimationFrame(frame)
+   n.style.transform=''
+   syncItem(i)
+   positionHandle(handle,o)
+   syncFields()
+  }
  }
+ window.addEventListener('blur',end)
  window.addEventListener('pointermove',move)
  window.addEventListener('pointerup',end)
  window.addEventListener('pointercancel',end)
@@ -166,6 +211,30 @@ function miniature(parent,p,width){
  parent.replaceChildren(sheet)
 }
 const labels={text:'텍스트',image:'이미지',rect:'사각형',line:'선',circle:'원'}
+function selectItem(i){
+ $('layers').querySelector('.active')?.classList.remove('active')
+ selected=i
+ if(i>=0)$('layers').children[list().length-1-i].classList.add('active')
+ mark()
+ properties()
+}
+function syncFields(){
+ for(const k of ['x','y','w','h'])$('props').querySelector('[data-key='+k+']').value=item()[k]
+}
+// Canvas and thumbnail share document order. The layer list is reversed.
+function syncItem(i){
+ const o=list()[i]
+ const layer=$('layers').children[list().length-1-i]
+ const mini=$('pages').children[page].querySelector('.sheet')
+ for(const node of [$('paper').children[i],mini.children[i]]){
+  style(node,o)
+  if(o.type==='text'&&node.textContent!==o.text)node.textContent=o.text
+ }
+ if(o.type==='text')layer.lastChild.textContent=o.text.split('\n')[0]||labels.text
+ $('undo').disabled=!past.length
+ $('redo').disabled=!future.length
+ save()
+}
 function panels(){
  $('undo').disabled=!past.length
  $('redo').disabled=!future.length
@@ -185,7 +254,7 @@ function panels(){
   b.innerHTML=icon(o.type)
   b.append(o.text?.split('\n')[0]||labels[o.type])
   b.classList.toggle('active',i===selected)
-  b.onclick=()=>{selected=i;mark();panels()}
+  b.onclick=()=>{selectItem(i)}
   $('layers').prepend(b)
  })
  properties()
@@ -197,6 +266,7 @@ function update(change){
  remember();change();render()
 }
 function properties(){
+ if(weekly)return weeklyFields()
  const o=item(),p=$('props')
  p.innerHTML='<h3>디자인</h3>'+field('페이지 배경','bg','color')+'<hr>'
  p.querySelector('input').value=current().bg
@@ -219,7 +289,13 @@ function properties(){
   opts[0].value=serif;opts[1].value=sans
   for(const k of ['bold','left','center','right']){
    $(k).classList.toggle('active',k==='bold'?o.bold:o.align===k)
-   $(k).onclick=()=>update(()=>{if(k==='bold')o.bold=!o.bold;else o.align=k})
+   $(k).onclick=()=>{
+    remember()
+    if(k==='bold')o.bold=!o.bold
+    else o.align=k
+    syncItem(selected)
+    properties()
+   }
   }
  }
  for(const input of p.querySelectorAll('[data-key]:not([data-key=bg])')){
@@ -230,15 +306,8 @@ function properties(){
    if(!input.dataset.changed){remember();input.dataset.changed='1'}
    const limits={size:[220,5],x:[1188-o.w,0],y:[840-o.h,0],w:[1188-o.x,8],h:[840-o.y,1]}
    o[k]=limits[k]?clamp(+input.value,...limits[k]):input.value
-   paint($('paper'),current(),true);save()
-   const thumb=$('pages').querySelector('.active .thumb')
-   miniature(thumb,current(),thumb.clientWidth)
-   if(k==='text'){
-    const layer=$('layers').querySelector('.active')
-    layer.innerHTML=icon('text')
-    layer.append(o.text.split('\n')[0]||labels.text)
-   }
-   $('undo').disabled=false;$('redo').disabled=true
+   syncItem(selected)
+   if(limits[k])positionHandle($('paper').querySelector('.handle'),o)
   }
   input.onblur=()=>{input.value=o[k];delete input.dataset.changed}
  }
@@ -282,7 +351,7 @@ $('file').onchange=async e=>{
   add({...box(394,220,Math.max(8,Math.round(c.width*r)),Math.max(1,Math.round(c.height*r)),'','image'),src:c.toDataURL('image/webp',.88)})
  }catch{alert('이미지를 열 수 없습니다. JPG 또는 PNG 파일을 선택하세요.')}
 }
-$('paper').onpointerdown=e=>{if(e.target===$('paper')){selected=-1;mark();panels()}}
+$('paper').onpointerdown=e=>{if(!weekly&&e.target===$('paper')){selectItem(-1)}}
 $('fold').onchange=()=>paint($('paper'),current(),true)
 function fit(){
  zoom=manual??Math.max(.1,Math.min(($('view').clientWidth-54)/1188,($('view').clientHeight-54)/840))
@@ -295,7 +364,12 @@ function fit(){
 $('plus').onclick=()=>{manual=Math.min(2,zoom+.1);fit()}
 $('minus').onclick=()=>{manual=Math.max(.15,zoom-.1);fit()}
 $('fit').onclick=()=>{manual=null;fit()}
-window.onresize=()=>{fit();panels()}
+window.onresize=()=>{
+ fit()
+ for(const [i,t] of [...document.querySelectorAll('.thumb')].entries()){
+  miniature(t,doc.pages[i],t.clientWidth)
+ }
+}
 $('preview').onclick=()=>{
  const w=Math.min(innerWidth*.88,innerHeight*1.13)
  miniature($('proof'),current(),w)
@@ -313,6 +387,7 @@ window.onbeforeprint=()=>{
 }
 $('print').onclick=()=>window.print()
 window.onkeydown=e=>{
+ if(dragging||weekly||$('shelf').open)return
  if(e.target.matches('input,textarea,select,[contenteditable]')||$('previewDialog').open)return
  const k=e.key.toLowerCase()
  if(e.metaKey||e.ctrlKey){
@@ -321,15 +396,117 @@ window.onkeydown=e=>{
   return
  }
  if(k==='delete'||k==='backspace')remove()
- if(k==='escape'){selected=-1;mark();panels()}
+ if(k==='escape'){selectItem(-1)}
  const dir={arrowup:[0,-1],arrowdown:[0,1],arrowleft:[-1,0],arrowright:[1,0]}[k]
  if(dir&&item()){
   e.preventDefault()
-  update(()=>{
-   const o=item(),step=e.shiftKey?10:1
-   o.x=clamp(o.x+step*dir[0],1188-o.w)
-   o.y=clamp(o.y+step*dir[1],840-o.h)
-  })
+  remember()
+  const o=item(),step=e.shiftKey?10:1
+  o.x=clamp(o.x+step*dir[0],1188-o.w)
+  o.y=clamp(o.y+step*dir[1],840-o.h)
+  syncItem(selected)
+  syncFields()
+  positionHandle($('paper').querySelector('.handle'),o)
  }
 }
-render();fit()
+setWeekly(!!doc.weekly)
+
+// Archives are immutable. Keep image data out of the localStorage draft quota.
+function archiveRequest(action){
+ return new Promise((resolve,reject)=>{
+  const open=indexedDB.open('codex-bulletins',1)
+  open.onupgradeneeded=()=>open.result.createObjectStore('issues',{autoIncrement:true})
+  open.onerror=()=>reject(open.error)
+  open.onsuccess=()=>{
+   const db=open.result
+   const tx=db.transaction('issues','readwrite')
+   const request=action(tx.objectStore('issues'))
+   tx.oncomplete=()=>{db.close();resolve(request.result)}
+   tx.onabort=()=>{db.close();reject(tx.error)}
+  }
+ })
+}
+let switching=false
+async function startIssue(source,weeklyMode){
+ if(switching)return
+ switching=true
+ try{
+  const next=structuredClone(source)
+  next.weekly=weeklyMode
+  next.name=$('nextName').value.trim()||source.name+' 사본'
+  await archiveRequest(store=>store.add({doc,date:new Date().toLocaleString('ko-KR')}))
+  // Verify the new draft fits before replacing the live editor.
+  localStorage.setItem(key,JSON.stringify(next))
+  doc=next
+  past.length=future.length=0
+  page=0
+  $('shelf').close()
+  setWeekly(weeklyMode)
+ }catch{
+  $('notice').textContent='저장 공간 또는 브라우저 권한을 확인하세요. 기존 주보는 그대로 유지됩니다.'
+ }finally{switching=false}
+}
+$('fork').onclick=()=>startIssue(doc,true)
+$('blank').onclick=()=>startIssue({name:'새 주보',pages:[0,1].map(()=>({bg:'#ffffff',items:[]}))},false)
+$('library').onclick=async()=>{
+ $('nextName').value=doc.name+' 사본'
+ $('notice').textContent='보관한 주보를 불러오는 중…'
+ $('archives').replaceChildren()
+ $('shelf').showModal()
+ try{
+  const entries=await archiveRequest(store=>store.getAll())
+  $('notice').textContent=entries.length?'':'아직 보관한 주보가 없습니다.'
+  for(const entry of entries.reverse()){
+   const row=document.createElement('div')
+   row.className='row'
+   row.innerHTML='<span class="grow"></span><small></small><button>이 디자인으로 시작</button>'
+   row.children[0].textContent=entry.doc.name
+   row.children[1].textContent=entry.date
+   row.lastChild.onclick=()=>startIssue(entry.doc,true)
+   $('archives').append(row)
+  }
+ }catch{$('notice').textContent='이 브라우저에서 보관함을 열 수 없습니다.'}
+}
+function setWeekly(on){
+ doc.weekly=weekly=on
+ selected=-1
+ document.body.classList.toggle('weekly',on)
+ $('weekly').textContent=on?'디자인 편집으로 돌아가기':'문구 편집'
+ render()
+ fit()
+}
+$('weekly').onclick=()=>setWeekly(!weekly)
+function weeklyFields(){
+ const panel=$('props')
+ panel.innerHTML='<h3>문구 편집</h3><small>배치가 잠겨 있습니다. 빨간 테두리는 글이 칸을 넘었다는 뜻입니다.</small>'
+ const fields=list().map((o,i)=>({o,i})).filter(({o})=>o.type==='text')
+ fields.sort((a,b)=>Math.floor(a.o.x/396)-Math.floor(b.o.x/396)||a.o.y-b.o.y)
+ let col=-1
+ for(const {o,i} of fields){
+  const c=Math.floor(o.x/396)
+  if(c!==col){
+   col=c
+   const title=document.createElement('h3')
+   title.textContent=['왼쪽','가운데','오른쪽'][c]+' 칸'
+   panel.append(title)
+  }
+  const el=document.createElement('textarea')
+  el.id='weekly-'+i
+  el.setAttribute('aria-label','문구 '+(i+1))
+  el.value=o.text
+  el.rows=Math.min(7,Math.max(1,o.text.split('\n').length,Math.ceil(o.text.length/13)))
+  el.onfocus=()=>{selected=i;mark();el.dataset.changed=''}
+  el.oninput=()=>{
+   if(!el.dataset.changed){remember();el.dataset.changed='1'}
+   o.text=el.value
+   syncItem(i)
+   checkFit(i,el)
+  }
+  panel.append(el)
+ }
+ for(const {i} of fields)checkFit(i,$('weekly-'+i))
+}
+function checkFit(i,el){
+ const n=$('paper').children[i]
+ el.classList.toggle('overflow',n.scrollHeight>n.clientHeight||n.scrollWidth>n.clientWidth)
+}
