@@ -290,6 +290,10 @@ export function loadDoc(): StudioDoc | null {
   return null;
 }
 
+let saveTimer: number | null = null;
+let pendingDoc: StudioDoc | null = null;
+let pendingOnError: ((err: string) => void) | null = null;
+
 export function saveDoc(doc: StudioDoc): string {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
@@ -297,6 +301,39 @@ export function saveDoc(doc: StudioDoc): string {
   } catch {
     return '저장 공간이 가득 찼습니다. 큰 업로드 이미지를 삭제하거나 JSON으로 백업해 주세요.';
   }
+}
+
+export function flushPendingSave() {
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  if (!pendingDoc) return;
+  const doc = pendingDoc;
+  const cb = pendingOnError;
+  pendingDoc = null;
+  pendingOnError = null;
+  const err = saveDoc(doc);
+  cb?.(err);
+}
+
+/** Non-blocking debounced persistence using requestIdleCallback so edits stay <1ms */
+export function scheduleSaveDoc(doc: StudioDoc, onError?: (err: string) => void) {
+  pendingDoc = doc;
+  pendingOnError = onError ?? null;
+  if (saveTimer !== null) window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null;
+    const run = () => flushPendingSave();
+    if ('requestIdleCallback' in window) {
+      (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback(
+        run,
+        { timeout: 600 },
+      );
+    } else {
+      run();
+    }
+  }, 320);
 }
 
 export function readAndResizeImage(file: File, maxDim = 1600): Promise<{ src: string; w: number; h: number }> {

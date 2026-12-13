@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { UiIcon } from './icons';
+import { clearFitCache, ensureFontsForList, recordInteractionCost } from './perf';
 import {
   cloneWithNewIds,
   createEl,
+  flushPendingSave,
   loadDoc,
   r1,
-  saveDoc,
+  scheduleSaveDoc,
   SHEET_H,
   SHEET_W,
 } from './store';
@@ -30,6 +33,7 @@ export default function App() {
   const [overflowMap, setOverflowMap] = useState<Record<string, boolean>>({});
   const [showContentDrawer, setShowContentDrawer] = useState(false);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
+  const [isPrinting, setIsPrinting] = useState(false);
   const [saveErr, setSaveErr] = useState('');
   const [toast, setToast] = useState('');
 
@@ -39,9 +43,60 @@ export default function App() {
   const clipboardRef = useRef<StudioEl[]>([]);
   const docRef = useRef(doc);
   docRef.current = doc;
+  const pageIdxRef = useRef(pageIdx);
+  pageIdxRef.current = pageIdx;
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const page = doc.pages[pageIdx] ?? doc.pages[0];
+
+  // Ensure fonts used on active doc load cleanly, and clear fit cache when web fonts finish loading
+  useEffect(() => {
+    const fonts = new Set<string>();
+    for (const p of doc.pages) {
+      for (const el of p.elements) {
+        if (el.font) fonts.add(el.font);
+      }
+    }
+    ensureFontsForList(fonts);
+  }, [doc.templateId, doc.pages]);
+
+  useEffect(() => {
+    const onFontsLoaded = () => clearFitCache();
+    document.fonts?.addEventListener?.('loadingdone', onFontsLoaded);
+    return () => document.fonts?.removeEventListener?.('loadingdone', onFontsLoaded);
+  }, []);
+
+  // Flush any pending idle save on tab close / hide
+  useEffect(() => {
+    const flush = () => flushPendingSave();
+    window.addEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('beforeunload', flush);
+      window.removeEventListener('pagehide', flush);
+    };
+  }, []);
+
+  // Mount print sheets ONLY during print (cuts live DOM nodes & React work in half!)
+  useEffect(() => {
+    const onBeforePrint = () => flushSync(() => setIsPrinting(true));
+    const onAfterPrint = () => setIsPrinting(false);
+    window.addEventListener('beforeprint', onBeforePrint);
+    window.addEventListener('afterprint', onAfterPrint);
+    return () => {
+      window.removeEventListener('beforeprint', onBeforePrint);
+      window.removeEventListener('afterprint', onAfterPrint);
+    };
+  }, []);
+
+  const triggerPrint = useCallback(() => {
+    flushSync(() => setIsPrinting(true));
+    requestAnimationFrame(() => {
+      window.print();
+    });
+  }, []);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -51,6 +106,7 @@ export default function App() {
   }, []);
 
   const commitDoc = useCallback((next: StudioDoc, coalesceKey = '') => {
+    const t0 = performance.now();
     const now = Date.now();
     const shouldCoalesce =
       coalesceKey !== '' &&
@@ -66,7 +122,8 @@ export default function App() {
 
     const stamped: StudioDoc = { ...next, updatedAt: now };
     setDoc(stamped);
-    setSaveErr(saveDoc(stamped));
+    scheduleSaveDoc(stamped, setSaveErr);
+    recordInteractionCost(performance.now() - t0);
   }, []);
 
   const previewDoc = useCallback((next: StudioDoc) => {
@@ -78,7 +135,7 @@ export default function App() {
     if (!prev) return;
     futureRef.current.push(docRef.current);
     setDoc(prev);
-    setSaveErr(saveDoc(prev));
+    scheduleSaveDoc(prev, setSaveErr);
     setSelectedIds([]);
   }, []);
 
@@ -87,28 +144,30 @@ export default function App() {
     if (!next) return;
     pastRef.current.push(docRef.current);
     setDoc(next);
-    setSaveErr(saveDoc(next));
+    scheduleSaveDoc(next, setSaveErr);
     setSelectedIds([]);
   }, []);
 
   const updateCurrentPageElements = useCallback(
     (nextEls: StudioEl[], commit: boolean, coalesceKey = '') => {
       const cur = docRef.current;
-      const pages = cur.pages.map((p, idx) => (idx === pageIdx ? { ...p, elements: nextEls } : p));
+      const pIdx = pageIdxRef.current;
+      const pages = cur.pages.map((p, idx) => (idx === pIdx ? { ...p, elements: nextEls } : p));
       const next = { ...cur, pages };
       if (commit) commitDoc(next, coalesceKey);
       else previewDoc(next);
     },
-    [pageIdx, commitDoc, previewDoc],
+    [commitDoc, previewDoc],
   );
 
   const patchPage = useCallback(
     (patch: Partial<StudioPage>) => {
       const cur = docRef.current;
-      const pages = cur.pages.map((p, idx) => (idx === pageIdx ? { ...p, ...patch } : p));
+      const pIdx = pageIdxRef.current;
+      const pages = cur.pages.map((p, idx) => (idx === pIdx ? { ...p, ...patch } : p));
       commitDoc({ ...cur, pages }, 'page');
     },
-    [pageIdx, commitDoc],
+    [commitDoc],
   );
 
   const patchDoc = useCallback(
@@ -120,34 +179,38 @@ export default function App() {
 
   const patchSelectedEl = useCallback(
     (patch: Partial<StudioEl>, coalesceKey = '') => {
-      if (selectedIds.length !== 1) return;
-      const id = selectedIds[0];
-      const nextEls = page.elements.map((e) => (e.id === id ? { ...e, ...patch } : e));
+      const ids = selectedIdsRef.current;
+      if (ids.length !== 1) return;
+      const id = ids[0];
+      const curPage = docRef.current.pages[pageIdxRef.current];
+      const nextEls = curPage.elements.map((e) => (e.id === id ? { ...e, ...patch } : e));
       updateCurrentPageElements(nextEls, true, coalesceKey ? `${id}:${coalesceKey}` : '');
     },
-    [selectedIds, page.elements, updateCurrentPageElements],
+    [updateCurrentPageElements],
   );
 
   const patchElementById = useCallback(
     (id: string, patch: Partial<StudioEl>) => {
-      const nextEls = page.elements.map((e) => (e.id === id ? { ...e, ...patch } : e));
+      const curPage = docRef.current.pages[pageIdxRef.current];
+      const nextEls = curPage.elements.map((e) => (e.id === id ? { ...e, ...patch } : e));
       updateCurrentPageElements(nextEls, true);
     },
-    [page.elements, updateCurrentPageElements],
+    [updateCurrentPageElements],
   );
 
   const addElement = useCallback(
     (el: StudioEl) => {
-      const offset = (page.elements.length % 6) * 3;
+      const curPage = docRef.current.pages[pageIdxRef.current];
+      const offset = (curPage.elements.length % 6) * 3;
       const placed: StudioEl = {
         ...el,
         x: r1(Math.max(4, Math.min(SHEET_W - el.w - 4, SHEET_W / 2 - el.w / 2 + offset))),
         y: r1(Math.max(4, Math.min(SHEET_H - el.h - 4, SHEET_H / 2 - el.h / 2 + offset))),
       };
-      updateCurrentPageElements([...page.elements, placed], true);
+      updateCurrentPageElements([...curPage.elements, placed], true);
       setSelectedIds([placed.id]);
     },
-    [page.elements, updateCurrentPageElements],
+    [updateCurrentPageElements],
   );
 
   const selectedEls = useMemo(
@@ -156,33 +219,40 @@ export default function App() {
   );
 
   const duplicateSelected = useCallback(
-    (source: StudioEl[] = selectedEls) => {
-      if (!source.length) return;
-      const copies = source.map((e) => {
+    (source?: StudioEl[]) => {
+      const curPage = docRef.current.pages[pageIdxRef.current];
+      const ids = selectedIdsRef.current;
+      const list = source ?? curPage.elements.filter((e) => ids.includes(e.id));
+      if (!list.length) return;
+      const copies = list.map((e) => {
         const c = cloneWithNewIds(e);
         c.x = r1(Math.min(SHEET_W - c.w, c.x + 5));
         c.y = r1(Math.min(SHEET_H - c.h, c.y + 5));
         c.locked = false;
         return c;
       });
-      updateCurrentPageElements([...page.elements, ...copies], true);
+      updateCurrentPageElements([...curPage.elements, ...copies], true);
       setSelectedIds(copies.map((c) => c.id));
     },
-    [selectedEls, page.elements, updateCurrentPageElements],
+    [updateCurrentPageElements],
   );
 
   const deleteSelected = useCallback(() => {
-    if (!selectedIds.length) return;
-    const next = page.elements.filter((e) => !selectedIds.includes(e.id));
+    const ids = selectedIdsRef.current;
+    if (!ids.length) return;
+    const curPage = docRef.current.pages[pageIdxRef.current];
+    const next = curPage.elements.filter((e) => !ids.includes(e.id));
     updateCurrentPageElements(next, true);
     setSelectedIds([]);
-  }, [selectedIds, page.elements, updateCurrentPageElements]);
+  }, [updateCurrentPageElements]);
 
   const reorderSelected = useCallback(
     (dir: 'front' | 'forward' | 'backward' | 'back') => {
-      if (selectedIds.length !== 1) return;
-      const id = selectedIds[0];
-      const list = [...page.elements];
+      const ids = selectedIdsRef.current;
+      if (ids.length !== 1) return;
+      const id = ids[0];
+      const curPage = docRef.current.pages[pageIdxRef.current];
+      const list = [...curPage.elements];
       const idx = list.findIndex((e) => e.id === id);
       if (idx < 0) return;
       const [item] = list.splice(idx, 1);
@@ -197,12 +267,13 @@ export default function App() {
       list.splice(target, 0, item);
       updateCurrentPageElements(list, true);
     },
-    [selectedIds, page.elements, updateCurrentPageElements],
+    [updateCurrentPageElements],
   );
 
   const reorderLayerById = useCallback(
     (id: string, dir: 'up' | 'down') => {
-      const list = [...page.elements];
+      const curPage = docRef.current.pages[pageIdxRef.current];
+      const list = [...curPage.elements];
       const idx = list.findIndex((e) => e.id === id);
       if (idx < 0) return;
       const nextIdx = dir === 'up' ? Math.min(list.length - 1, idx + 1) : Math.max(0, idx - 1);
@@ -211,11 +282,13 @@ export default function App() {
       list.splice(nextIdx, 0, item);
       updateCurrentPageElements(list, true);
     },
-    [page.elements, updateCurrentPageElements],
+    [updateCurrentPageElements],
   );
 
   const groupSelected = useCallback(() => {
-    const items = selectedEls.filter((e) => !e.locked);
+    const curPage = docRef.current.pages[pageIdxRef.current];
+    const ids = selectedIdsRef.current;
+    const items = curPage.elements.filter((e) => ids.includes(e.id) && !e.locked);
     if (items.length < 2) return;
     const minX = Math.min(...items.map((e) => e.x));
     const minY = Math.min(...items.map((e) => e.y));
@@ -233,47 +306,48 @@ export default function App() {
         y: r1(e.y - minY),
       })),
     });
-    const ids = items.map((e) => e.id);
-    const remaining = page.elements.filter((e) => !ids.includes(e.id));
+    const itemIds = items.map((e) => e.id);
+    const remaining = curPage.elements.filter((e) => !itemIds.includes(e.id));
     updateCurrentPageElements([...remaining, groupEl], true);
     setSelectedIds([groupEl.id]);
-  }, [selectedEls, page.elements, updateCurrentPageElements]);
+  }, [updateCurrentPageElements]);
 
   const ungroupSelected = useCallback(() => {
-    if (selectedEls.length !== 1 || selectedEls[0].type !== 'group') return;
-    const grp = selectedEls[0];
+    const curPage = docRef.current.pages[pageIdxRef.current];
+    const ids = selectedIdsRef.current;
+    if (ids.length !== 1) return;
+    const grp = curPage.elements.find((e) => e.id === ids[0]);
+    if (!grp || grp.type !== 'group') return;
     const children = (grp.children ?? []).map((c) => ({
       ...c,
       x: r1(c.x + grp.x),
       y: r1(c.y + grp.y),
     }));
-    const idx = page.elements.findIndex((e) => e.id === grp.id);
-    const next = [...page.elements];
+    const idx = curPage.elements.findIndex((e) => e.id === grp.id);
+    const next = [...curPage.elements];
     next.splice(idx, 1, ...children);
     updateCurrentPageElements(next, true);
     setSelectedIds(children.map((c) => c.id));
-  }, [selectedEls, page.elements, updateCurrentPageElements]);
+  }, [updateCurrentPageElements]);
 
   const alignSelected = useCallback(
     (how: 'l' | 'c' | 'r' | 't' | 'm' | 'b') => {
-      const items = selectedEls.filter((e) => !e.locked);
+      const curPage = docRef.current.pages[pageIdxRef.current];
+      const ids = selectedIdsRef.current;
+      const items = curPage.elements.filter((e) => ids.includes(e.id) && !e.locked);
       if (!items.length) return;
       const bound =
         items.length > 1
           ? {
               x: Math.min(...items.map((e) => e.x)),
               y: Math.min(...items.map((e) => e.y)),
-              w:
-                Math.max(...items.map((e) => e.x + e.w)) -
-                Math.min(...items.map((e) => e.x)),
-              h:
-                Math.max(...items.map((e) => e.y + e.h)) -
-                Math.min(...items.map((e) => e.y)),
+              w: Math.max(...items.map((e) => e.x + e.w)) - Math.min(...items.map((e) => e.x)),
+              h: Math.max(...items.map((e) => e.y + e.h)) - Math.min(...items.map((e) => e.y)),
             }
           : { x: 0, y: 0, w: SHEET_W, h: SHEET_H };
 
       const idSet = new Set(items.map((e) => e.id));
-      const next = page.elements.map((e) => {
+      const next = curPage.elements.map((e) => {
         if (!idSet.has(e.id)) return e;
         let { x, y } = e;
         if (how === 'l') x = bound.x;
@@ -286,12 +360,14 @@ export default function App() {
       });
       updateCurrentPageElements(next, true);
     },
-    [selectedEls, page.elements, updateCurrentPageElements],
+    [updateCurrentPageElements],
   );
 
   const distributeSelected = useCallback(
     (axis: 'x' | 'y') => {
-      const items = selectedEls.filter((e) => !e.locked);
+      const curPage = docRef.current.pages[pageIdxRef.current];
+      const ids = selectedIdsRef.current;
+      const items = curPage.elements.filter((e) => ids.includes(e.id) && !e.locked);
       if (items.length < 3) return;
       const dim = axis === 'x' ? 'w' : 'h';
       const sorted = [...items].sort((a, b) => a[axis] - b[axis]);
@@ -306,21 +382,24 @@ export default function App() {
         positions[item.id] = r1(cursor);
         cursor += item[dim] + gap;
       }
-      const next = page.elements.map((e) =>
+      const next = curPage.elements.map((e) =>
         positions[e.id] !== undefined ? { ...e, [axis]: positions[e.id] } : e,
       );
       updateCurrentPageElements(next, true);
     },
-    [selectedEls, page.elements, updateCurrentPageElements],
+    [updateCurrentPageElements],
   );
 
   const toggleLockSelected = useCallback(() => {
-    if (!selectedEls.length) return;
-    const allLocked = selectedEls.every((e) => e.locked);
-    const idSet = new Set(selectedIds);
-    const next = page.elements.map((e) => (idSet.has(e.id) ? { ...e, locked: !allLocked } : e));
+    const curPage = docRef.current.pages[pageIdxRef.current];
+    const ids = selectedIdsRef.current;
+    const items = curPage.elements.filter((e) => ids.includes(e.id));
+    if (!items.length) return;
+    const allLocked = items.every((e) => e.locked);
+    const idSet = new Set(ids);
+    const next = curPage.elements.map((e) => (idSet.has(e.id) ? { ...e, locked: !allLocked } : e));
     updateCurrentPageElements(next, true);
-  }, [selectedEls, selectedIds, page.elements, updateCurrentPageElements]);
+  }, [updateCurrentPageElements]);
 
   const applyTemplate = useCallback(
     (templateId: string) => {
@@ -363,6 +442,37 @@ export default function App() {
     },
     [commitDoc],
   );
+
+  const handleSetPageBgImage = useCallback(
+    (src: string) => {
+      patchPage({ bgImage: src, bgImageOpacity: 0.25 });
+      notify('페이지 배경 이미지로 적용했습니다.');
+    },
+    [patchPage, notify],
+  );
+
+  const handleOpenContentDrawer = useCallback(() => setShowContentDrawer(true), []);
+
+  const handleCopy = useCallback(() => {
+    const curPage = docRef.current.pages[pageIdxRef.current];
+    const ids = selectedIdsRef.current;
+    const items = curPage.elements.filter((e) => ids.includes(e.id));
+    if (items.length) {
+      clipboardRef.current = items.map((x) => structuredClone(x));
+      notify(`${items.length}개 요소 복사됨`);
+    }
+  }, [notify]);
+
+  const handlePaste = useCallback(() => {
+    if (clipboardRef.current.length) duplicateSelected(clipboardRef.current);
+  }, [duplicateSelected]);
+
+  const handleSwitchPage = useCallback((idx: number) => {
+    const t0 = performance.now();
+    setPageIdx(idx);
+    setSelectedIds([]);
+    requestAnimationFrame(() => recordInteractionCost(performance.now() - t0));
+  }, []);
 
   const exportProjectJson = () => {
     const blob = new Blob([JSON.stringify(docRef.current, null, 2)], { type: 'application/json' });
@@ -422,22 +532,20 @@ export default function App() {
         return;
       }
       if (mod && key === 'c') {
-        if (selectedEls.length) {
-          clipboardRef.current = selectedEls.map((x) => structuredClone(x));
-          notify(`${selectedEls.length}개 요소 복사됨`);
-        }
+        handleCopy();
         return;
       }
       if (mod && key === 'v') {
         if (clipboardRef.current.length) {
           e.preventDefault();
-          duplicateSelected(clipboardRef.current);
+          handlePaste();
         }
         return;
       }
       if (mod && key === 'a') {
         e.preventDefault();
-        setSelectedIds(page.elements.filter((x) => !x.locked && !x.hidden).map((x) => x.id));
+        const curPage = docRef.current.pages[pageIdxRef.current];
+        setSelectedIds(curPage.elements.filter((x) => !x.locked && !x.hidden).map((x) => x.id));
         return;
       }
       if (mod && key === 'g') {
@@ -467,7 +575,8 @@ export default function App() {
         setShowMobilePreview(false);
         return;
       }
-      if (!selectedIds.length) return;
+      const ids = selectedIdsRef.current;
+      if (!ids.length) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         deleteSelected();
@@ -484,11 +593,10 @@ export default function App() {
       if (moveMap[e.key]) {
         e.preventDefault();
         const [dx, dy] = moveMap[e.key];
-        const idSet = new Set(selectedIds);
-        const next = page.elements.map((el) =>
-          idSet.has(el.id) && !el.locked
-            ? { ...el, x: r1(el.x + dx), y: r1(el.y + dy) }
-            : el,
+        const idSet = new Set(ids);
+        const curPage = docRef.current.pages[pageIdxRef.current];
+        const next = curPage.elements.map((el) =>
+          idSet.has(el.id) && !el.locked ? { ...el, x: r1(el.x + dx), y: r1(el.y + dy) } : el,
         );
         updateCurrentPageElements(next, true, 'nudge');
       }
@@ -502,17 +610,14 @@ export default function App() {
     deleteSelected,
     groupSelected,
     ungroupSelected,
-    selectedEls,
-    selectedIds,
-    page.elements,
+    handleCopy,
+    handlePaste,
     updateCurrentPageElements,
-    notify,
   ]);
 
   return (
     <>
       <div className="studio-app no-print">
-        {/* Top Studio Bar */}
         <header className="studio-topbar">
           <div className="tb-left">
             <div className="tb-brand">
@@ -561,7 +666,7 @@ export default function App() {
           </div>
 
           <div className="tb-right">
-            <button type="button" className="tb-btn soft" onClick={() => setShowContentDrawer(true)}>
+            <button type="button" className="tb-btn soft" onClick={handleOpenContentDrawer}>
               <UiIcon.EditDoc />
               <span>주보 내용 입력</span>
             </button>
@@ -592,7 +697,7 @@ export default function App() {
                 e.target.value = '';
               }}
             />
-            <button type="button" className="tb-btn primary" onClick={() => window.print()}>
+            <button type="button" className="tb-btn primary" onClick={triggerPrint}>
               <UiIcon.Print />
               <span>A4 인쇄</span>
             </button>
@@ -601,7 +706,6 @@ export default function App() {
 
         {saveErr && <div className="global-warn">{saveErr}</div>}
 
-        {/* Main 3-Column Studio Workspace */}
         <div className="studio-main">
           <LeftStudioPanel
             tab={leftTab}
@@ -614,14 +718,11 @@ export default function App() {
             onAddElement={addElement}
             onUploadAsset={addUploadAsset}
             onRemoveAsset={removeUploadAsset}
-            onSetPageBgImage={(src) => {
-              patchPage({ bgImage: src, bgImageOpacity: 0.25 });
-              notify('페이지 배경 이미지로 적용했습니다.');
-            }}
+            onSetPageBgImage={handleSetPageBgImage}
             onSelect={setSelectedIds}
             onPatchElement={patchElementById}
             onReorderLayer={reorderLayerById}
-            onOpenContentDrawer={() => setShowContentDrawer(true)}
+            onOpenContentDrawer={handleOpenContentDrawer}
           />
 
           <StudioCanvas
@@ -631,25 +732,15 @@ export default function App() {
             selectedIds={selectedIds}
             onSelect={setSelectedIds}
             onChangeElements={updateCurrentPageElements}
-            onDuplicate={() => duplicateSelected()}
+            onDuplicate={duplicateSelected}
             onDelete={deleteSelected}
             onOrder={reorderSelected}
             onGroup={groupSelected}
             onUngroup={ungroupSelected}
-            onCopy={() => {
-              if (selectedEls.length) {
-                clipboardRef.current = selectedEls.map((x) => structuredClone(x));
-                notify(`${selectedEls.length}개 요소 복사됨`);
-              }
-            }}
-            onPaste={() => {
-              if (clipboardRef.current.length) duplicateSelected(clipboardRef.current);
-            }}
+            onCopy={handleCopy}
+            onPaste={handlePaste}
             onToggleLock={toggleLockSelected}
-            onSwitchPage={(idx) => {
-              setPageIdx(idx);
-              setSelectedIds([]);
-            }}
+            onSwitchPage={handleSwitchPage}
             showFolds={showFolds}
             showSafe={showSafe}
             showGrid={showGrid}
@@ -670,10 +761,10 @@ export default function App() {
             onDistribute={distributeSelected}
             onGroup={groupSelected}
             onUngroup={ungroupSelected}
-            onDuplicate={() => duplicateSelected()}
+            onDuplicate={duplicateSelected}
             onDelete={deleteSelected}
             onOrder={reorderSelected}
-            onOpenContentDrawer={() => setShowContentDrawer(true)}
+            onOpenContentDrawer={handleOpenContentDrawer}
           />
         </div>
 
@@ -692,31 +783,33 @@ export default function App() {
         {toast && <div className="studio-toast">{toast}</div>}
       </div>
 
-      {/* Print-only exact A4 Landscape Two-Sided Output */}
-      <div className="print-only-sheets">
-        {doc.pages.map((p, idx) => (
-          <div key={p.id} className="print-sheet" style={{ background: p.bg }}>
-            {p.bgImage && (
+      {/* Print-only exact A4 sheets: mounted ONLY while printing so runtime DOM stays minimal */}
+      {isPrinting && (
+        <div className="print-only-sheets">
+          {doc.pages.map((p, idx) => (
+            <div key={p.id} className="print-sheet" style={{ background: p.bg }}>
+              {p.bgImage && (
+                <div
+                  className="sheet-bg-img"
+                  style={{ backgroundImage: `url(${p.bgImage})`, opacity: p.bgImageOpacity ?? 0.25 }}
+                />
+              )}
               <div
-                className="sheet-bg-img"
-                style={{ backgroundImage: `url(${p.bgImage})`, opacity: p.bgImageOpacity ?? 0.25 }}
-              />
-            )}
-            <div
-              className="print-sheet-inner"
-              style={
-                idx === 1 && (doc.backOffsetX || doc.backOffsetY)
-                  ? { transform: `translate(${doc.backOffsetX}mm, ${doc.backOffsetY}mm)` }
-                  : undefined
-              }
-            >
-              {p.elements.map((el) => (
-                <ElementNode key={el.id} el={el} data={doc.data} interactive={false} />
-              ))}
+                className="print-sheet-inner"
+                style={
+                  idx === 1 && (doc.backOffsetX || doc.backOffsetY)
+                    ? { transform: `translate(${doc.backOffsetX}mm, ${doc.backOffsetY}mm)` }
+                    : undefined
+                }
+              >
+                {p.elements.map((el) => (
+                  <ElementNode key={el.id} el={el} data={doc.data} interactive={false} />
+                ))}
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }

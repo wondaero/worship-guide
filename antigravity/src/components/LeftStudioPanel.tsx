@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { CHURCH_ICONS, ChurchIcon, UiIcon } from '../icons';
 import { createEl, r1, readAndResizeImage, uid } from '../store';
 import { TEMPLATES } from '../templates';
@@ -52,7 +52,7 @@ const EL_TYPE_BADGE: Record<StudioEl['type'], string> = {
   group: '◫',
 };
 
-export function LeftStudioPanel({
+export const LeftStudioPanel = memo(function LeftStudioPanel({
   tab,
   onTabChange,
   doc,
@@ -632,4 +632,4 @@ export function LeftStudioPanel({
       </div>
     </aside>
   );
-}
+});

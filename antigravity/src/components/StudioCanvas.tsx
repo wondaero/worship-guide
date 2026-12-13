@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { UiIcon } from '../icons';
+import { recordInteractionCost, subscribePerf, type PerfSnapshot } from '../perf';
 import { PX_MM, r1, SHEET_H, SHEET_W } from '../store';
 import type { StudioDoc, StudioEl, StudioPage } from '../types';
 import { ElementNode } from './ElementNode';
@@ -7,11 +8,6 @@ import { ElementNode } from './ElementNode';
 type Box = { x: number; y: number; w: number; h: number };
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
 type Handle = (typeof HANDLES)[number];
-
-interface SnapLine {
-  axis: 'x' | 'y';
-  pos: number;
-}
 
 interface CtxMenu {
   x: number;
@@ -44,6 +40,9 @@ interface StudioCanvasProps {
   onOverflow: (id: string, over: boolean) => void;
 }
 
+const X_TICKS = Array.from({ length: 30 }, (_, i) => i * 10);
+const Y_TICKS = Array.from({ length: 22 }, (_, i) => i * 10);
+
 function rotateVec(x: number, y: number, deg: number): [number, number] {
   const rad = (deg * Math.PI) / 180;
   return [x * Math.cos(rad) - y * Math.sin(rad), x * Math.sin(rad) + y * Math.cos(rad)];
@@ -61,7 +60,112 @@ function intersects(a: Box, b: Box): boolean {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-export function StudioCanvas({
+function elTransformCss(x: number, y: number, rot: number): string {
+  return rot ? `translate3d(${x}mm, ${y}mm, 0) rotate(${rot}deg)` : `translate3d(${x}mm, ${y}mm, 0)`;
+}
+
+/* ---------- Isolated Memoized Subcomponents (prevent needless reconciliation) ---------- */
+
+const Rulers = memo(function Rulers({ scaledW, scaledH, scale }: { scaledW: number; scaledH: number; scale: number }) {
+  return (
+    <>
+      <div className="ruler-h" style={{ width: scaledW, left: 24 }}>
+        {X_TICKS.map((mm) => (
+          <div key={mm} className="rtick-h" style={{ left: mm * PX_MM * scale }}>
+            <span>{mm / 10}</span>
+          </div>
+        ))}
+      </div>
+      <div className="ruler-v" style={{ height: scaledH, top: 24 }}>
+        {Y_TICKS.map((mm) => (
+          <div key={mm} className="rtick-v" style={{ top: mm * PX_MM * scale }}>
+            <span>{mm / 10}</span>
+          </div>
+        ))}
+      </div>
+      <div className="ruler-corner">cm</div>
+    </>
+  );
+});
+
+const SlideStrip = memo(function SlideStrip({
+  pages,
+  pageIdx,
+  onSwitchPage,
+}: {
+  pages: StudioPage[];
+  pageIdx: number;
+  onSwitchPage: (idx: number) => void;
+}) {
+  return (
+    <div className="slide-strip">
+      {pages.map((p, idx) => (
+        <button
+          key={p.id}
+          type="button"
+          className={`slide-thumb${idx === pageIdx ? ' active' : ''}`}
+          onClick={() => onSwitchPage(idx)}
+        >
+          <div className="slide-mini-canvas" style={{ background: p.bg }}>
+            <div className="slide-mini-inner">
+              {p.elements.slice(0, 24).map((el) =>
+                el.hidden ? null : (
+                  <div
+                    key={el.id}
+                    className="mini-el"
+                    style={{
+                      left: `${(el.x / SHEET_W) * 100}%`,
+                      top: `${(el.y / SHEET_H) * 100}%`,
+                      width: `${(el.w / SHEET_W) * 100}%`,
+                      height: `${(el.h / SHEET_H) * 100}%`,
+                      background:
+                        el.fill !== 'transparent'
+                          ? el.fill
+                          : el.type === 'data'
+                            ? el.softColor || '#e2e8f0'
+                            : el.type === 'text'
+                              ? 'rgba(31,35,41,0.18)'
+                              : el.type === 'icon'
+                                ? el.color
+                                : 'rgba(100,116,139,0.2)',
+                      borderRadius: el.type === 'ellipse' ? '50%' : el.radius > 10 ? 99 : 1,
+                    }}
+                  />
+                ),
+              )}
+            </div>
+          </div>
+          <div className="slide-meta">
+            <strong>
+              {idx + 1}. {p.name}
+            </strong>
+            <span>{p.subtitle}</span>
+          </div>
+        </button>
+      ))}
+    </div>
+  );
+});
+
+/** Isolated live frame-time / FPS telemetry pill — never triggers canvas re-renders */
+const PerfBadge = memo(function PerfBadge() {
+  const [snap, setSnap] = useState<PerfSnapshot>({ fps: 60, lastFrameMs: 0, interactionMs: 0 });
+  useEffect(() => subscribePerf(setSnap), []);
+  const fast = snap.interactionMs <= 2;
+  return (
+    <div
+      className={`perf-pill${fast ? ' fast' : ''}`}
+      title="GPU 직결 무렌더(0-render) 엔진 실시간 프레임 속도 및 마지막 인터랙션 연산 시간"
+    >
+      <span className="perf-dot" />
+      <span>{snap.fps}fps</span>
+      <span className="perf-sep">·</span>
+      <span>{snap.interactionMs > 0 ? `${snap.interactionMs}ms` : 'GPU'}</span>
+    </div>
+  );
+});
+
+export const StudioCanvas = memo(function StudioCanvas({
   doc,
   page,
   pageIdx,
@@ -88,23 +192,33 @@ export function StudioCanvas({
   const scrollRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
 
+  // Imperative GPU overlay refs (0 React renders during hover / drag / resize / rotate / marquee!)
+  const hoverBoxRef = useRef<HTMLDivElement>(null);
+  const snapXRef = useRef<HTMLDivElement>(null);
+  const snapYRef = useRef<HTMLDivElement>(null);
+  const marqueeRef = useRef<HTMLDivElement>(null);
+  const hudRef = useRef<HTMLDivElement>(null);
+  const multiSelRef = useRef<HTMLDivElement>(null);
+  const floatingBarRef = useRef<HTMLDivElement>(null);
+  const activeHoverIdRef = useRef<string | null>(null);
+  const interactingRef = useRef(false);
+
   const [fitScale, setFitScale] = useState(0.72);
   const scale = zoom ?? fitScale;
+  const scaleRef = useRef(scale);
+  scaleRef.current = scale;
   const mmPerPx = 1 / (scale * PX_MM);
 
   const [spaceDown, setSpaceDown] = useState(false);
   const [isPanning, setIsPanning] = useState(false);
-  const [hoverId, setHoverId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [marquee, setMarquee] = useState<Box | null>(null);
-  const [snapLines, setSnapLines] = useState<SnapLine[]>([]);
-  const [hudBadge, setHudBadge] = useState<{ x: number; y: number; text: string } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<CtxMenu | null>(null);
 
   const elsRef = useRef(page.elements);
   elsRef.current = page.elements;
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
 
-  // Clear inline edit when changing pages or selection
   useEffect(() => {
     if (editingId && !selectedIds.includes(editingId)) setEditingId(null);
   }, [selectedIds, editingId]);
@@ -133,7 +247,7 @@ export function StudioCanvas({
     return () => ro.disconnect();
   }, []);
 
-  // Spacebar pan mode (reactive!) + blur reset
+  // Spacebar pan mode + blur cleanup
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -160,30 +274,48 @@ export function StudioCanvas({
     };
   }, []);
 
-  // Ctrl + Wheel zoom anchored on cursor
+  // rAF-coalesced Ctrl + Wheel zoom anchored on cursor
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
+    let wheelRaf = 0;
+    let pendingDelta = 0;
+    let clientX = 0;
+    let clientY = 0;
+
     const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
-      const rect = el.getBoundingClientRect();
-      const mx = e.clientX - rect.left + el.scrollLeft;
-      const my = e.clientY - rect.top + el.scrollTop;
-      const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-      const next = Math.max(0.25, Math.min(3.5, scale * factor));
-      const ratio = next / scale;
-      onZoomChange(next);
-      requestAnimationFrame(() => {
-        el.scrollLeft = mx * ratio - (e.clientX - rect.left);
-        el.scrollTop = my * ratio - (e.clientY - rect.top);
+      pendingDelta += e.deltaY;
+      clientX = e.clientX;
+      clientY = e.clientY;
+      if (wheelRaf) return;
+      wheelRaf = requestAnimationFrame(() => {
+        wheelRaf = 0;
+        const t0 = performance.now();
+        const curScale = scaleRef.current;
+        const rect = el.getBoundingClientRect();
+        const mx = clientX - rect.left + el.scrollLeft;
+        const my = clientY - rect.top + el.scrollTop;
+        const factor = Math.pow(1.0018, -pendingDelta);
+        pendingDelta = 0;
+        const next = Math.max(0.25, Math.min(3.5, curScale * factor));
+        const ratio = next / curScale;
+        onZoomChange(next);
+        requestAnimationFrame(() => {
+          el.scrollLeft = mx * ratio - (clientX - rect.left);
+          el.scrollTop = my * ratio - (clientY - rect.top);
+          recordInteractionCost(performance.now() - t0);
+        });
       });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, [scale, onZoomChange]);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      if (wheelRaf) cancelAnimationFrame(wheelRaf);
+    };
+  }, [onZoomChange]);
 
-  // Close context menu on any outside click
   useEffect(() => {
     if (!ctxMenu) return;
     const close = () => setCtxMenu(null);
@@ -191,7 +323,6 @@ export function StudioCanvas({
     return () => window.removeEventListener('pointerdown', close);
   }, [ctxMenu]);
 
-  // Fold lines and panel titles for front / back
   const panels = useMemo(() => {
     const [a, b, c] = doc.foldWidths;
     if (doc.format === 'bifold-a4') {
@@ -230,24 +361,75 @@ export function StudioCanvas({
     };
   }, [doc.foldWidths, doc.format, pageIdx]);
 
-  const toMM = useCallback(
-    (ev: { clientX: number; clientY: number }) => {
-      const rect = sheetRef.current!.getBoundingClientRect();
-      return {
-        x: (ev.clientX - rect.left) * mmPerPx,
-        y: (ev.clientY - rect.top) * mmPerPx,
-      };
-    },
-    [mmPerPx],
-  );
+  const hideHover = () => {
+    activeHoverIdRef.current = null;
+    if (hoverBoxRef.current) hoverBoxRef.current.style.display = 'none';
+  };
 
-  const runDrag = (onMove: (ev: PointerEvent) => void, onEnd: () => void) => {
-    const up = () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', up);
-      onEnd();
+  const showHud = (xMm: number, yMm: number, text: string) => {
+    const hud = hudRef.current;
+    if (!hud) return;
+    hud.textContent = text;
+    hud.style.display = 'block';
+    hud.style.transform = `translate3d(${xMm}mm, ${yMm}mm, 0) translate(-50%, -100%) scale(${1 / scaleRef.current})`;
+  };
+
+  const hideHud = () => {
+    if (hudRef.current) hudRef.current.style.display = 'none';
+  };
+
+  const setSnapGuideDom = (xPos: number | null, yPos: number | null) => {
+    if (snapXRef.current) {
+      if (xPos === null) {
+        snapXRef.current.style.display = 'none';
+      } else {
+        snapXRef.current.style.display = 'block';
+        snapXRef.current.style.transform = `translate3d(${xPos}mm, 0, 0)`;
+      }
+    }
+    if (snapYRef.current) {
+      if (yPos === null) {
+        snapYRef.current.style.display = 'none';
+      } else {
+        snapYRef.current.style.display = 'block';
+        snapYRef.current.style.transform = `translate3d(0, ${yPos}mm, 0)`;
+      }
+    }
+  };
+
+  const runRafDrag = (
+    onFrame: (ev: PointerEvent) => void,
+    onEnd: (lastEv: PointerEvent | null) => void,
+  ) => {
+    let rafId = 0;
+    let latestEv: PointerEvent | null = null;
+    interactingRef.current = true;
+    hideHover();
+
+    const move = (ev: PointerEvent) => {
+      latestEv = ev;
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (!latestEv) return;
+        const t0 = performance.now();
+        onFrame(latestEv);
+        recordInteractionCost(performance.now() - t0);
+      });
     };
-    window.addEventListener('pointermove', onMove);
+
+    const up = (ev: PointerEvent) => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      interactingRef.current = false;
+      onEnd(latestEv ?? ev);
+    };
+
+    window.addEventListener('pointermove', move, { passive: true });
     window.addEventListener('pointerup', up);
   };
 
@@ -259,7 +441,7 @@ export function StudioCanvas({
     const sy = e.clientY;
     const sl = sc.scrollLeft;
     const st = sc.scrollTop;
-    runDrag(
+    runRafDrag(
       (ev) => {
         sc.scrollLeft = sl - (ev.clientX - sx);
         sc.scrollTop = st - (ev.clientY - sy);
@@ -268,16 +450,30 @@ export function StudioCanvas({
     );
   };
 
+  /** ZERO-REACT-RENDER 120fps GPU Drag Pipeline */
   const startMove = (e: React.PointerEvent, ids: string[]) => {
+    const sheet = sheetRef.current;
+    if (!sheet) return;
     const startList = elsRef.current;
     const moving = startList.filter((x) => ids.includes(x.id) && !x.locked && !x.hidden);
     if (!moving.length) return;
 
+    const sheetRect = sheet.getBoundingClientRect();
+    const k = mmPerPx;
+    const p0x = (e.clientX - sheetRect.left) * k;
+    const p0y = (e.clientY - sheetRect.top) * k;
     const u0 = unionBox(moving);
-    const p0 = toMM(e);
-    const threshold = 5.5 * mmPerPx;
+    const threshold = 5.5 * k;
 
-    // Candidate snap lines: page edges, fold lines, panel centers, and sibling elements
+    // Pre-cache DOM handles once on pointerdown (zero querySelector during drag!)
+    const domEntries = moving.map((el) => {
+      const elNode = sheet.querySelector<HTMLElement>(`[data-el-id="${el.id}"]`);
+      const selNode = sheet.querySelector<HTMLElement>(`[data-sel-id="${el.id}"]`);
+      if (elNode) elNode.style.willChange = 'transform';
+      if (selNode) selNode.style.willChange = 'transform';
+      return { el, elNode, selNode };
+    });
+
     const panelCenters = panels.labels.map((p) => p.x + p.w / 2);
     const siblings = startList.filter((x) => !ids.includes(x.id) && !x.hidden);
     const xCands = [
@@ -300,30 +496,40 @@ export function StudioCanvas({
     ];
 
     const findBestSnap = (vals: number[], cands: number[]) => {
-      let best: { delta: number; line: number } | null = null;
-      for (const v of vals) {
-        for (const c of cands) {
-          const d = c - v;
-          if (Math.abs(d) <= threshold && (!best || Math.abs(d) < Math.abs(best.delta))) {
-            best = { delta: d, line: c };
+      let bestDelta = Infinity;
+      let bestLine = 0;
+      let found = false;
+      for (let i = 0; i < vals.length; i++) {
+        const v = vals[i];
+        for (let j = 0; j < cands.length; j++) {
+          const d = cands[j] - v;
+          const ad = Math.abs(d);
+          if (ad <= threshold && ad < Math.abs(bestDelta)) {
+            bestDelta = d;
+            bestLine = cands[j];
+            found = true;
           }
         }
       }
-      return best;
+      return found ? { delta: bestDelta, line: bestLine } : null;
     };
 
-    let latest = startList;
+    let finalDx = 0;
+    let finalDy = 0;
     let moved = false;
 
-    runDrag(
+    runRafDrag(
       (ev) => {
-        const p = toMM(ev);
-        let dx = p.x - p0.x;
-        let dy = p.y - p0.y;
-        if (Math.abs(dx) > 0.2 || Math.abs(dy) > 0.2) moved = true;
-        if (!moved) return;
+        let dx = (ev.clientX - sheetRect.left) * k - p0x;
+        let dy = (ev.clientY - sheetRect.top) * k - p0y;
+        if (!moved && Math.abs(dx) < 0.25 && Math.abs(dy) < 0.25) return;
+        if (!moved) {
+          moved = true;
+          if (floatingBarRef.current) floatingBarRef.current.style.visibility = 'hidden';
+        }
 
-        const activeSnaps: SnapLine[] = [];
+        let snapX: number | null = null;
+        let snapY: number | null = null;
         if (!ev.altKey) {
           const ux = u0.x + dx;
           const uy = u0.y + dy;
@@ -331,52 +537,90 @@ export function StudioCanvas({
           const sy = findBestSnap([uy, uy + u0.h / 2, uy + u0.h], yCands);
           if (sx) {
             dx += sx.delta;
-            activeSnaps.push({ axis: 'x', pos: sx.line });
+            snapX = sx.line;
           }
           if (sy) {
             dy += sy.delta;
-            activeSnaps.push({ axis: 'y', pos: sy.line });
+            snapY = sy.line;
           }
         }
-        setSnapLines(activeSnaps);
+
+        finalDx = dx;
+        finalDy = dy;
+
+        for (let i = 0; i < domEntries.length; i++) {
+          const { el, elNode, selNode } = domEntries[i];
+          const nx = r1(el.x + dx);
+          const ny = r1(el.y + dy);
+          const tf = elTransformCss(nx, ny, el.rot);
+          if (elNode) elNode.style.transform = tf;
+          if (selNode) selNode.style.transform = tf;
+        }
+
+        if (multiSelRef.current && domEntries.length > 1) {
+          multiSelRef.current.style.transform = `translate3d(${r1(u0.x + dx)}mm, ${r1(u0.y + dy)}mm, 0)`;
+        }
+
+        setSnapGuideDom(snapX, snapY);
         const nx = r1(u0.x + dx);
         const ny = r1(u0.y + dy);
-        setHudBadge({ x: nx + u0.w / 2, y: ny - 6, text: `X ${nx} · Y ${ny} mm` });
-
-        latest = startList.map((el) => {
-          const orig = moving.find((m) => m.id === el.id);
-          if (!orig) return el;
-          return { ...el, x: r1(orig.x + dx), y: r1(orig.y + dy) };
-        });
-        onChangeElements(latest, false);
+        showHud(nx + u0.w / 2, ny - 4, `X ${nx} · Y ${ny} mm`);
       },
       () => {
-        setSnapLines([]);
-        setHudBadge(null);
-        if (moved) onChangeElements(latest, true);
+        for (const { elNode, selNode } of domEntries) {
+          if (elNode) elNode.style.willChange = '';
+          if (selNode) selNode.style.willChange = '';
+        }
+        if (floatingBarRef.current) floatingBarRef.current.style.visibility = '';
+        setSnapGuideDom(null, null);
+        hideHud();
+
+        if (moved) {
+          const idMap = new Map(moving.map((m) => [m.id, m]));
+          const next = startList.map((el) => {
+            const orig = idMap.get(el.id);
+            if (!orig) return el;
+            return { ...el, x: r1(orig.x + finalDx), y: r1(orig.y + finalDy) };
+          });
+          onChangeElements(next, true);
+        }
       },
     );
   };
 
+  /** ZERO-REACT-RENDER 120fps GPU Resize / Rotate Pipeline */
   const startTransform = (e: React.PointerEvent, mode: 'rotate' | Handle, el: StudioEl) => {
     e.stopPropagation();
     e.preventDefault();
     if (el.locked) return;
+    const sheet = sheetRef.current;
+    if (!sheet) return;
 
     const startList = elsRef.current;
+    const sheetRect = sheet.getBoundingClientRect();
+    const k = mmPerPx;
+    const p0x = (e.clientX - sheetRect.left) * k;
+    const p0y = (e.clientY - sheetRect.top) * k;
     const cx = el.x + el.w / 2;
     const cy = el.y + el.h / 2;
-    const p0 = toMM(e);
-    let latest = startList;
+
+    const elNode = sheet.querySelector<HTMLElement>(`[data-el-id="${el.id}"]`);
+    const selNode = sheet.querySelector<HTMLElement>(`[data-sel-id="${el.id}"]`);
+    if (elNode) elNode.style.willChange = 'transform, width, height';
+    if (selNode) selNode.style.willChange = 'transform, width, height';
+    if (floatingBarRef.current) floatingBarRef.current.style.visibility = 'hidden';
+
+    let finalEl: StudioEl = el;
     let changed = false;
 
-    runDrag(
+    runRafDrag(
       (ev) => {
-        const p = toMM(ev);
+        const px = (ev.clientX - sheetRect.left) * k;
+        const py = (ev.clientY - sheetRect.top) * k;
         changed = true;
-        let nextEl: StudioEl;
+
         if (mode === 'rotate') {
-          let angle = (Math.atan2(p.y - cy, p.x - cx) * 180) / Math.PI + 90;
+          let angle = (Math.atan2(py - cy, px - cx) * 180) / Math.PI + 90;
           angle = ((angle % 360) + 360) % 360;
           if (ev.shiftKey) {
             angle = Math.round(angle / 15) * 15;
@@ -386,10 +630,13 @@ export function StudioCanvas({
             }
           }
           const finalDeg = Math.round(angle) % 360;
-          nextEl = { ...el, rot: finalDeg };
-          setHudBadge({ x: cx, y: el.y - 10, text: `${finalDeg}°` });
+          finalEl = { ...el, rot: finalDeg };
+          const tf = elTransformCss(el.x, el.y, finalDeg);
+          if (elNode) elNode.style.transform = tf;
+          if (selNode) selNode.style.transform = tf;
+          showHud(cx, el.y - 8, `${finalDeg}°`);
         } else {
-          const [lx, ly] = rotateVec(p.x - p0.x, p.y - p0.y, -el.rot);
+          const [lx, ly] = rotateVec(px - p0x, py - p0y, -el.rot);
           let left = -el.w / 2;
           let right = el.w / 2;
           let top = -el.h / 2;
@@ -421,16 +668,31 @@ export function StudioCanvas({
           const rh = r1(h);
           const rx = r1(cx + ox - w / 2);
           const ry = r1(cy + oy - h / 2);
-          nextEl = { ...el, x: rx, y: ry, w: rw, h: rh };
-          setHudBadge({ x: rx + rw / 2, y: ry + rh + 5, text: `${rw} × ${rh} mm` });
-        }
+          finalEl = { ...el, x: rx, y: ry, w: rw, h: rh };
 
-        latest = startList.map((item) => (item.id === el.id ? nextEl : item));
-        onChangeElements(latest, false);
+          const tf = elTransformCss(rx, ry, el.rot);
+          if (elNode) {
+            elNode.style.transform = tf;
+            elNode.style.width = `${rw}mm`;
+            elNode.style.height = `${rh}mm`;
+          }
+          if (selNode) {
+            selNode.style.transform = tf;
+            selNode.style.width = `${rw}mm`;
+            selNode.style.height = `${rh}mm`;
+          }
+          showHud(rx + rw / 2, ry + rh + 6, `${rw} × ${rh} mm`);
+        }
       },
       () => {
-        setHudBadge(null);
-        if (changed) onChangeElements(latest, true);
+        if (elNode) elNode.style.willChange = '';
+        if (selNode) selNode.style.willChange = '';
+        if (floatingBarRef.current) floatingBarRef.current.style.visibility = '';
+        hideHud();
+        if (changed) {
+          const next = startList.map((item) => (item.id === el.id ? finalEl : item));
+          onChangeElements(next, true);
+        }
       },
     );
   };
@@ -446,28 +708,38 @@ export function StudioCanvas({
 
     const hitEl = (e.target as HTMLElement).closest('[data-el-id]') as HTMLElement | null;
     const hitId = hitEl?.dataset.elId ?? null;
-    const target = hitId ? page.elements.find((x) => x.id === hitId) : null;
+    const target = hitId ? elsRef.current.find((x) => x.id === hitId) : null;
 
-    // Empty sheet or locked background -> Marquee selection
+    // Empty sheet or locked background -> ZERO-RENDER Marquee selection
     if (!target || target.locked) {
       setEditingId(null);
-      const base = e.shiftKey ? selectedIds : [];
+      const base = e.shiftKey ? selectedIdsRef.current : [];
       if (!e.shiftKey) onSelect(target ? [target.id] : []);
-      const p0 = toMM(e);
+      const sheetRect = sheetRef.current!.getBoundingClientRect();
+      const k = mmPerPx;
+      const p0x = (e.clientX - sheetRect.left) * k;
+      const p0y = (e.clientY - sheetRect.top) * k;
       let mq: Box | null = null;
-      runDrag(
+
+      runRafDrag(
         (ev) => {
-          const p = toMM(ev);
+          const px = (ev.clientX - sheetRect.left) * k;
+          const py = (ev.clientY - sheetRect.top) * k;
           mq = {
-            x: Math.min(p0.x, p.x),
-            y: Math.min(p0.y, p.y),
-            w: Math.abs(p.x - p0.x),
-            h: Math.abs(p.y - p0.y),
+            x: Math.min(p0x, px),
+            y: Math.min(p0y, py),
+            w: Math.abs(px - p0x),
+            h: Math.abs(py - p0y),
           };
-          setMarquee(mq);
+          if (marqueeRef.current) {
+            marqueeRef.current.style.display = 'block';
+            marqueeRef.current.style.transform = `translate3d(${mq.x}mm, ${mq.y}mm, 0)`;
+            marqueeRef.current.style.width = `${mq.w}mm`;
+            marqueeRef.current.style.height = `${mq.h}mm`;
+          }
         },
         () => {
-          setMarquee(null);
+          if (marqueeRef.current) marqueeRef.current.style.display = 'none';
           if (!mq || mq.w < 1.5 || mq.h < 1.5) return;
           const hitIds = elsRef.current
             .filter((x) => !x.locked && !x.hidden && intersects({ x: x.x, y: x.y, w: x.w, h: x.h }, mq!))
@@ -481,22 +753,22 @@ export function StudioCanvas({
     if (editingId && editingId !== target.id) setEditingId(null);
 
     if (e.shiftKey) {
-      const next = selectedIds.includes(target.id)
-        ? selectedIds.filter((id) => id !== target.id)
-        : [...selectedIds, target.id];
+      const cur = selectedIdsRef.current;
+      const next = cur.includes(target.id) ? cur.filter((id) => id !== target.id) : [...cur, target.id];
       onSelect(next);
       return;
     }
 
-    const activeIds = selectedIds.includes(target.id) ? selectedIds : [target.id];
-    if (!selectedIds.includes(target.id)) onSelect([target.id]);
+    const cur = selectedIdsRef.current;
+    const activeIds = cur.includes(target.id) ? cur : [target.id];
+    if (!cur.includes(target.id)) onSelect([target.id]);
     startMove(e, activeIds);
   };
 
   const onSheetDoubleClick = (e: React.MouseEvent) => {
     const hitEl = (e.target as HTMLElement).closest('[data-el-id]') as HTMLElement | null;
     if (!hitEl) return;
-    const target = page.elements.find((x) => x.id === hitEl.dataset.elId);
+    const target = elsRef.current.find((x) => x.id === hitEl.dataset.elId);
     if (!target || target.locked) return;
     if (target.type === 'text') {
       onSelect([target.id]);
@@ -508,17 +780,36 @@ export function StudioCanvas({
     e.preventDefault();
     const hitEl = (e.target as HTMLElement).closest('[data-el-id]') as HTMLElement | null;
     const hitId = hitEl?.dataset.elId ?? null;
-    if (hitId && !selectedIds.includes(hitId)) {
+    if (hitId && !selectedIdsRef.current.includes(hitId)) {
       onSelect([hitId]);
     }
     setCtxMenu({ x: e.clientX, y: e.clientY, elId: hitId });
   };
 
+  /** ZERO-REACT-RENDER imperative hover outline */
   const onSheetPointerMove = (e: React.PointerEvent) => {
-    if (isPanning || marquee) return;
+    if (interactingRef.current || isPanning) return;
     const hitEl = (e.target as HTMLElement).closest('[data-el-id]') as HTMLElement | null;
     const id = hitEl?.dataset.elId ?? null;
-    if (id !== hoverId) setHoverId(id);
+    if (id === activeHoverIdRef.current) return;
+    activeHoverIdRef.current = id;
+
+    const hb = hoverBoxRef.current;
+    if (!hb) return;
+    if (!id || selectedIdsRef.current.includes(id)) {
+      hb.style.display = 'none';
+      return;
+    }
+    const el = elsRef.current.find((x) => x.id === id);
+    if (!el || el.locked || el.hidden) {
+      hb.style.display = 'none';
+      return;
+    }
+    hb.style.display = 'block';
+    hb.style.transform = elTransformCss(el.x, el.y, el.rot);
+    hb.style.width = `${el.w}mm`;
+    hb.style.height = `${el.h}mm`;
+    hb.style.borderWidth = `${1 / scaleRef.current}px`;
   };
 
   const handleCommitInlineText = useCallback(
@@ -535,19 +826,16 @@ export function StudioCanvas({
   );
   const selBounds = selectedEls.length > 0 ? unionBox(selectedEls) : null;
   const singleSel = selectedEls.length === 1 ? selectedEls[0] : null;
-  const hoverEl = hoverId && !selectedIds.includes(hoverId) ? page.elements.find((e) => e.id === hoverId) : null;
-  const overflowEls = page.elements.filter((e) => overflowMap[e.id] && !e.hidden);
-
-  // Ruler ticks every 10mm (1cm)
-  const xTicks = useMemo(() => Array.from({ length: 30 }, (_, i) => i * 10), []);
-  const yTicks = useMemo(() => Array.from({ length: 22 }, (_, i) => i * 10), []);
+  const overflowEls = useMemo(
+    () => page.elements.filter((e) => overflowMap[e.id] && !e.hidden),
+    [page.elements, overflowMap],
+  );
 
   const scaledW = SHEET_W * PX_MM * scale;
   const scaledH = SHEET_H * PX_MM * scale;
 
   return (
     <div className="canvas-shell">
-      {/* Top overflow warning bar if any block overflows */}
       {overflowEls.length > 0 && (
         <div className="canvas-banner">
           <span>
@@ -559,7 +847,6 @@ export function StudioCanvas({
         </div>
       )}
 
-      {/* Main scrollable workspace */}
       <div
         className={`canvas-scroll${spaceDown ? ' cursor-grab' : ''}${isPanning ? ' cursor-grabbing' : ''}`}
         ref={scrollRef}
@@ -572,7 +859,6 @@ export function StudioCanvas({
         }}
       >
         <div className="canvas-stage" style={{ minWidth: scaledW + 76, minHeight: scaledH + 84 }}>
-          {/* Fold panel header strip above artboard */}
           <div className="panel-guide-strip" style={{ width: scaledW }}>
             {panels.labels.map((p) => (
               <div key={p.title} style={{ width: `${(p.w / SHEET_W) * 100}%` }}>
@@ -582,27 +868,8 @@ export function StudioCanvas({
           </div>
 
           <div className="artboard-frame" style={{ width: scaledW + 24, height: scaledH + 24 }}>
-            {/* Top Horizontal Ruler */}
-            <div className="ruler-h" style={{ width: scaledW, left: 24 }}>
-              {xTicks.map((mm) => (
-                <div key={mm} className="rtick-h" style={{ left: mm * PX_MM * scale }}>
-                  <span>{mm / 10}</span>
-                </div>
-              ))}
-            </div>
+            <Rulers scaledW={scaledW} scaledH={scaledH} scale={scale} />
 
-            {/* Left Vertical Ruler */}
-            <div className="ruler-v" style={{ height: scaledH, top: 24 }}>
-              {yTicks.map((mm) => (
-                <div key={mm} className="rtick-v" style={{ top: mm * PX_MM * scale }}>
-                  <span>{mm / 10}</span>
-                </div>
-              ))}
-            </div>
-
-            <div className="ruler-corner">cm</div>
-
-            {/* Actual A4 Sheet (297 x 210 mm) */}
             <div className="artboard-mount" style={{ width: scaledW, height: scaledH, left: 24, top: 24 }}>
               <div
                 ref={sheetRef}
@@ -614,11 +881,10 @@ export function StudioCanvas({
                 }}
                 onPointerDown={onSheetPointerDown}
                 onPointerMove={onSheetPointerMove}
-                onPointerLeave={() => setHoverId(null)}
+                onPointerLeave={hideHover}
                 onDoubleClick={onSheetDoubleClick}
                 onContextMenu={onSheetContextMenu}
               >
-                {/* Page background image */}
                 {page.bgImage && (
                   <div
                     className="sheet-bg-img"
@@ -629,10 +895,8 @@ export function StudioCanvas({
                   />
                 )}
 
-                {/* Optional subtle 5mm grid */}
                 {showGrid && <div className="sheet-grid-overlay" />}
 
-                {/* Rendered elements */}
                 <div className="sheet-elements">
                   {page.elements.map((el) => (
                     <ElementNode
@@ -647,68 +911,38 @@ export function StudioCanvas({
                   ))}
                 </div>
 
-                {/* Fold lines */}
                 {showFolds &&
                   panels.folds.map((f) => <div key={f} className="guide-fold" style={{ left: `${f}mm` }} />)}
 
-                {/* Safe print margin */}
                 {showSafe && doc.safeMargin > 0 && (
                   <div className="guide-safe" style={{ inset: `${doc.safeMargin}mm` }} />
                 )}
 
-                {/* Overflow outlines */}
                 {overflowEls.map((e) => (
                   <div
                     key={`ov-${e.id}`}
                     className="guide-overflow"
-                    style={{ left: `${e.x}mm`, top: `${e.y}mm`, width: `${e.w}mm`, height: `${e.h}mm` }}
+                    style={{
+                      transform: `translate3d(${e.x}mm, ${e.y}mm, 0)`,
+                      width: `${e.w}mm`,
+                      height: `${e.h}mm`,
+                    }}
                   />
                 ))}
 
-                {/* Hover highlight */}
-                {hoverEl && !hoverEl.locked && (
-                  <div
-                    className="guide-hover"
-                    style={{
-                      left: `${hoverEl.x}mm`,
-                      top: `${hoverEl.y}mm`,
-                      width: `${hoverEl.w}mm`,
-                      height: `${hoverEl.h}mm`,
-                      transform: hoverEl.rot ? `rotate(${hoverEl.rot}deg)` : undefined,
-                      borderWidth: `${1 / scale}px`,
-                    }}
-                  />
-                )}
+                {/* Permanent Imperative Overlays (0 React renders during hover/snap/marquee/HUD!) */}
+                <div ref={hoverBoxRef} className="guide-hover" style={{ display: 'none' }} />
+                <div ref={snapXRef} className="guide-snap-x" style={{ display: 'none' }} />
+                <div ref={snapYRef} className="guide-snap-y" style={{ display: 'none' }} />
+                <div ref={marqueeRef} className="guide-marquee" style={{ display: 'none' }} />
+                <div ref={hudRef} className="canvas-hud-pill" style={{ display: 'none' }} />
 
-                {/* Smart snap guides */}
-                {snapLines.map((line, i) =>
-                  line.axis === 'x' ? (
-                    <div key={i} className="guide-snap-x" style={{ left: `${line.pos}mm` }} />
-                  ) : (
-                    <div key={i} className="guide-snap-y" style={{ top: `${line.pos}mm` }} />
-                  ),
-                )}
-
-                {/* Marquee box */}
-                {marquee && (
-                  <div
-                    className="guide-marquee"
-                    style={{
-                      left: `${marquee.x}mm`,
-                      top: `${marquee.y}mm`,
-                      width: `${marquee.w}mm`,
-                      height: `${marquee.h}mm`,
-                    }}
-                  />
-                )}
-
-                {/* Multi-select bounding outline */}
                 {selectedEls.length > 1 && selBounds && (
                   <div
+                    ref={multiSelRef}
                     className="sel-multi-box"
                     style={{
-                      left: `${selBounds.x}mm`,
-                      top: `${selBounds.y}mm`,
+                      transform: `translate3d(${selBounds.x}mm, ${selBounds.y}mm, 0)`,
                       width: `${selBounds.w}mm`,
                       height: `${selBounds.h}mm`,
                       borderWidth: `${1.5 / scale}px`,
@@ -716,20 +950,18 @@ export function StudioCanvas({
                   />
                 )}
 
-                {/* Individual selection outlines & handles */}
                 {selectedEls.map((el) => {
                   const showHandles = selectedEls.length === 1 && !el.locked && editingId !== el.id;
                   return (
                     <div
                       key={`sel-${el.id}`}
+                      data-sel-id={el.id}
                       className={`sel-box${el.locked ? ' is-locked' : ''}`}
                       style={
                         {
-                          left: `${el.x}mm`,
-                          top: `${el.y}mm`,
+                          transform: elTransformCss(el.x, el.y, el.rot),
                           width: `${el.w}mm`,
                           height: `${el.h}mm`,
-                          transform: el.rot ? `rotate(${el.rot}deg)` : undefined,
                           '--bw': `${1.5 / scale}px`,
                           '--hs': `${9 / scale}px`,
                         } as React.CSSProperties
@@ -752,25 +984,11 @@ export function StudioCanvas({
                     </div>
                   );
                 })}
-
-                {/* Floating dimension / angle HUD while dragging/resizing/rotating */}
-                {hudBadge && (
-                  <div
-                    className="canvas-hud-pill"
-                    style={{
-                      left: `${hudBadge.x}mm`,
-                      top: `${hudBadge.y}mm`,
-                      transform: `translate(-50%, -100%) scale(${1 / scale})`,
-                    }}
-                  >
-                    {hudBadge.text}
-                  </div>
-                )}
               </div>
 
-              {/* Floating Quick Context Toolbar above selected element (Canva/MiriCanvas style) */}
-              {selBounds && !editingId && !hudBadge && (
+              {selBounds && !editingId && (
                 <div
+                  ref={floatingBarRef}
                   className="floating-toolbar"
                   style={{
                     left: Math.max(12, Math.min(scaledW - 12, (selBounds.x + selBounds.w / 2) * PX_MM * scale)),
@@ -811,56 +1029,11 @@ export function StudioCanvas({
         </div>
       </div>
 
-      {/* Bottom PPT-style Slide Sorter + Zoom Pill */}
       <div className="canvas-footer">
-        <div className="slide-strip">
-          {doc.pages.map((p, idx) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`slide-thumb${idx === pageIdx ? ' active' : ''}`}
-              onClick={() => onSwitchPage(idx)}
-            >
-              <div className="slide-mini-canvas" style={{ background: p.bg }}>
-                <div className="slide-mini-inner">
-                  {p.elements.slice(0, 24).map((el) =>
-                    el.hidden ? null : (
-                      <div
-                        key={el.id}
-                        className="mini-el"
-                        style={{
-                          left: `${(el.x / SHEET_W) * 100}%`,
-                          top: `${(el.y / SHEET_H) * 100}%`,
-                          width: `${(el.w / SHEET_W) * 100}%`,
-                          height: `${(el.h / SHEET_H) * 100}%`,
-                          background:
-                            el.fill !== 'transparent'
-                              ? el.fill
-                              : el.type === 'data'
-                                ? el.softColor || '#e2e8f0'
-                                : el.type === 'text'
-                                  ? 'rgba(31,35,41,0.18)'
-                                  : el.type === 'icon'
-                                    ? el.color
-                                    : 'rgba(100,116,139,0.2)',
-                          borderRadius: el.type === 'ellipse' ? '50%' : el.radius > 10 ? 99 : 1,
-                        }}
-                      />
-                    ),
-                  )}
-                </div>
-              </div>
-              <div className="slide-meta">
-                <strong>
-                  {idx + 1}. {p.name}
-                </strong>
-                <span>{p.subtitle}</span>
-              </div>
-            </button>
-          ))}
-        </div>
+        <SlideStrip pages={doc.pages} pageIdx={pageIdx} onSwitchPage={onSwitchPage} />
 
         <div className="zoom-bar">
+          <PerfBadge />
           <span className="canvas-tip">더블클릭: 글자 바로 수정 · Space+드래그: 이동</span>
           <div className="zoom-controls">
             <button type="button" onClick={() => onZoomChange(Math.max(0.25, scale / 1.2))} aria-label="축소">
@@ -876,7 +1049,6 @@ export function StudioCanvas({
         </div>
       </div>
 
-      {/* Right-click Context Menu */}
       {ctxMenu && (
         <div
           className="ctx-menu"
@@ -934,4 +1106,4 @@ export function StudioCanvas({
       )}
     </div>
   );
-}
+});

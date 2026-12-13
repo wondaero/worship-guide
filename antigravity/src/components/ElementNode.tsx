@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import { ChurchIcon } from '../icons';
-import { PX_MM } from '../store';
+import { computeAutoFit, ensureFontLoaded } from '../perf';
 import { fontCss, type BulletinData, type StudioEl } from '../types';
 import { DataBlockView, QrCodeImg } from './DataRenderer';
 
@@ -34,13 +34,17 @@ export const ElementNode = memo(function ElementNode({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    if (el.font) ensureFontLoaded(el.font);
+  }, [el.font]);
+
+  useEffect(() => {
     if (isEditing && textareaRef.current) {
       textareaRef.current.focus();
       textareaRef.current.select();
     }
   }, [isEditing]);
 
-  // Auto-fit font size for overflowing text/data blocks without layout thrashing during drags
+  // O(log N) binary-search auto-fit with memoized cache key (max 6 layout reads, 0 on cache hit)
   useLayoutEffect(() => {
     if (el.type !== 'text' && el.type !== 'data') return;
     if (isEditing) return;
@@ -48,19 +52,14 @@ export const ElementNode = memo(function ElementNode({
     const inner = innerRef.current;
     if (!box || !inner) return;
 
-    let size = el.fontSize;
-    inner.style.fontSize = `${size}pt`;
+    const contentSig =
+      el.type === 'text'
+        ? el.text
+        : `${el.dataKind}:${data.date}:${data.sermon.title}:${data.news.length}:${data.services.length}:${data.message.body.length}:${data.worshipTimes.length}:${data.serveNext.length}:${data.cleaning.length}:${data.accounts.length}:${data.vision.goals.length}`;
+    const cacheKey = `${el.type}|${el.w}|${el.h}|${el.fontSize}|${el.font}|${el.lineHeight}|${el.letterSpacing}|${el.padX}|${el.padY}|${el.autoFit ? 1 : 0}|${contentSig}`;
 
-    const isOver = () => box.scrollHeight > box.clientHeight + 1.5 || box.scrollWidth > box.clientWidth + 1.5;
-
-    if (el.autoFit) {
-      let guard = 0;
-      while (isOver() && size > 5 && guard++ < 60) {
-        size = Math.round((size - 0.3) * 10) / 10;
-        inner.style.fontSize = `${size}pt`;
-      }
-    }
-    onOverflow?.(el.id, isOver());
+    const over = computeAutoFit(box, inner, el.fontSize, el.autoFit, cacheKey);
+    onOverflow?.(el.id, over);
   }, [
     el.id,
     el.type,
@@ -84,14 +83,17 @@ export const ElementNode = memo(function ElementNode({
 
   const wrapperStyle: CSSProperties = {
     position: 'absolute',
-    left: `${el.x}mm`,
-    top: `${el.y}mm`,
+    left: 0,
+    top: 0,
     width: `${el.w}mm`,
     height: `${el.h}mm`,
-    transform: el.rot ? `rotate(${el.rot}deg)` : undefined,
+    transform: el.rot
+      ? `translate3d(${el.x}mm, ${el.y}mm, 0) rotate(${el.rot}deg)`
+      : `translate3d(${el.x}mm, ${el.y}mm, 0)`,
     transformOrigin: 'center center',
     opacity: el.opacity,
     pointerEvents: interactive ? 'auto' : 'none',
+    contain: isEditing ? undefined : 'layout style',
   };
 
   const borderCss =
@@ -141,6 +143,7 @@ export const ElementNode = memo(function ElementNode({
               src={el.src}
               alt={el.name}
               draggable={false}
+              decoding="async"
               style={{ objectFit: el.imageFit || 'cover' }}
             />
           ) : (
@@ -155,7 +158,7 @@ export const ElementNode = memo(function ElementNode({
       content = (
         <div className="st-qr-wrap" style={boxVisual}>
           <div className="st-qr-box">
-            <QrCodeImg url={targetUrl} sizePx={el.w * PX_MM} dark={el.color} />
+            <QrCodeImg url={targetUrl} dark={el.color} />
           </div>
           {el.qrLabel && (
             <span

@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { CHURCH_ICONS, ChurchIcon } from '../icons';
 import { readAndResizeImage } from '../store';
 import {
@@ -114,7 +115,7 @@ function NumInput({
   );
 }
 
-export function RightInspector({
+export const RightInspector = memo(function RightInspector({
   doc,
   page,
   selectedEls,
@@ -801,4 +802,4 @@ export function RightInspector({
       </section>
     </aside>
   );
-}
+});

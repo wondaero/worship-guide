@@ -980,10 +980,12 @@ button:disabled {
   width: 297mm;
   height: 210mm;
   position: relative;
-  overflow: hidden;
+  overflow: visible;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08), 0 14px 36px rgba(15, 23, 42, 0.14);
   user-select: none;
   touch-action: none;
+  will-change: transform;
+  contain: layout style;
 }
 
 .sheet-bg-img {
@@ -1007,9 +1009,10 @@ button:disabled {
 .sheet-elements {
   position: absolute;
   inset: 0;
+  overflow: hidden;
 }
 
-/* Guides & Selection Overlays */
+/* Guides & Selection Overlays (GPU translate3d anchored at 0,0) */
 .guide-fold {
   position: absolute;
   top: 0;
@@ -1028,6 +1031,8 @@ button:disabled {
 
 .guide-overflow {
   position: absolute;
+  left: 0;
+  top: 0;
   outline: 0.5mm solid #ef4444;
   pointer-events: none;
   z-index: 5;
@@ -1035,13 +1040,17 @@ button:disabled {
 
 .guide-hover {
   position: absolute;
+  left: 0;
+  top: 0;
   border: 1px solid rgba(37, 99, 235, 0.55);
   pointer-events: none;
+  transform-origin: center center;
   z-index: 6;
 }
 
 .guide-snap-x {
   position: absolute;
+  left: 0;
   top: 0;
   bottom: 0;
   width: 0.3mm;
@@ -1051,6 +1060,7 @@ button:disabled {
 }
 .guide-snap-y {
   position: absolute;
+  top: 0;
   left: 0;
   right: 0;
   height: 0.3mm;
@@ -1061,6 +1071,8 @@ button:disabled {
 
 .guide-marquee {
   position: absolute;
+  left: 0;
+  top: 0;
   background: rgba(37, 99, 235, 0.09);
   border: 0.3mm solid #2563eb;
   pointer-events: none;
@@ -1069,6 +1081,8 @@ button:disabled {
 
 .sel-multi-box {
   position: absolute;
+  left: 0;
+  top: 0;
   border: 1.5px dashed #2563eb;
   pointer-events: none;
   z-index: 7;
@@ -1076,8 +1090,11 @@ button:disabled {
 
 .sel-box {
   position: absolute;
+  left: 0;
+  top: 0;
   outline: var(--bw) solid #2563eb;
   pointer-events: none;
+  transform-origin: center center;
   z-index: 8;
 }
 .sel-box.is-locked {
@@ -1128,6 +1145,8 @@ button:disabled {
 
 .canvas-hud-pill {
   position: absolute;
+  left: 0;
+  top: 0;
   background: #171b24;
   color: #fff;
   font-size: 11px;
@@ -1138,6 +1157,37 @@ button:disabled {
   pointer-events: none;
   z-index: 12;
   transform-origin: bottom center;
+}
+
+/* Live Performance HUD Pill */
+.perf-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 99px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-subtle);
+  color: var(--ui-muted);
+  font-family: ui-monospace, SFMono-Regular, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.perf-pill.fast {
+  background: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+.perf-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #10b981;
+}
+.perf-sep {
+  opacity: 0.45;
 }
 
 /* Floating Context Toolbar on Canvas */
