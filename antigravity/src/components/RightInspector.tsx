@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { CHURCH_ICONS, ChurchIcon } from '../icons';
 import { readAndResizeImage } from '../store';
 import {
@@ -114,7 +115,7 @@ function NumInput({
   );
 }
 
-export function RightInspector({
+export const RightInspector = memo(function RightInspector({
   doc,
   page,
   selectedEls,
@@ -280,8 +281,12 @@ export function RightInspector({
               <kbd>방향키 / Shift</kbd>
             </div>
             <div>
+              <span>비율고정 / 중심기준 확대</span>
+              <kbd>Shift / Alt + 핸들</kbd>
+            </div>
+            <div>
               <span>자석 스냅 끄기</span>
-              <kbd>Alt + 드래그</kbd>
+              <kbd>Alt + 이동 드래그</kbd>
             </div>
             <div>
               <span>화면 이동 / 확대</span>
@@ -801,4 +806,4 @@ export function RightInspector({
       </section>
     </aside>
   );
-}
+});

@@ -1,35 +1,39 @@
-import { useEffect, useState, type CSSProperties } from 'react';
-import QRCode from 'qrcode';
+import { memo, useEffect, useState, type CSSProperties } from 'react';
+import { getCachedQr, loadQrDataUrl } from '../perf';
 import { dotDate } from '../store';
 import { fontCss, type BulletinData, type StudioEl } from '../types';
 
-export function QrCodeImg({ url, sizePx, dark = '#1f2329' }: { url: string; sizePx: number; dark?: string }) {
-  const [src, setSrc] = useState('');
+export const QrCodeImg = memo(function QrCodeImg({
+  url,
+  dark = '#1f2329',
+}: {
+  url: string;
+  sizePx?: number;
+  dark?: string;
+}) {
+  const target = url.trim() || 'https://example.org/bulletin';
+  const [src, setSrc] = useState(() => getCachedQr(target, dark) ?? '');
+
   useEffect(() => {
+    const cached = getCachedQr(target, dark);
+    if (cached) {
+      setSrc(cached);
+      return;
+    }
     let alive = true;
-    const target = url.trim() || 'https://example.org/bulletin';
-    QRCode.toDataURL(target, {
-      margin: 1,
-      width: Math.max(120, Math.round(sizePx * 2.5)),
-      color: { dark, light: '#ffffff' },
-      errorCorrectionLevel: 'M',
-    })
-      .then((res) => {
-        if (alive) setSrc(res);
-      })
-      .catch(() => {
-        if (alive) setSrc('');
-      });
+    loadQrDataUrl(target, dark).then((res) => {
+      if (alive) setSrc(res);
+    });
     return () => {
       alive = false;
     };
-  }, [url, sizePx, dark]);
+  }, [target, dark]);
 
   if (!src) return <div className="qr-placeholder">QR</div>;
-  return <img src={src} alt="QR" className="qr-img" draggable={false} />;
-}
+  return <img src={src} alt="QR" className="qr-img" draggable={false} decoding="async" />;
+});
 
-export function DataBlockView({ el, data }: { el: StudioEl; data: BulletinData }) {
+export const DataBlockView = memo(function DataBlockView({ el, data }: { el: StudioEl; data: BulletinData }) {
   const accent = el.accentColor || '#6f7548';
   const accent2 = el.accent2Color || '#a87d6f';
   const soft = el.softColor || '#f0ebe0';
@@ -269,4 +273,4 @@ export function DataBlockView({ el, data }: { el: StudioEl; data: BulletinData }
     default:
       return null;
   }
-}
+});

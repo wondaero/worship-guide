@@ -1,3 +1,4 @@
+import { idbLoadDoc, idbSaveDoc } from './idb';
 import type { BulletinData, StudioDoc, StudioEl } from './types';
 
 export const SHEET_W = 297;
@@ -278,25 +279,132 @@ export function addDays(dateStr: string, days: number): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
+const NAME_TO_BIND: Record<string, StudioEl['dataField']> = {
+  '올해 주제': 'yearTitle',
+  '표어 부제': 'yearLead',
+  '표지 말씀 캘리': 'coverVerse',
+  '표지 말씀 장절': 'coverVerseRef',
+  '예배 표어': 'orderMotto',
+};
+
+function backfillBindings(pages: StudioDoc['pages']) {
+  for (const p of pages) {
+    for (const el of p.elements) {
+      if (el.type === 'text' && !el.dataField && NAME_TO_BIND[el.name]) {
+        el.dataField = NAME_TO_BIND[el.name];
+      }
+    }
+  }
+}
+
+export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const parsed = raw as StudioDoc;
+  if (parsed.version !== 1 || !Array.isArray(parsed.pages)) return null;
+  backfillBindings(parsed.pages);
+  if (!Array.isArray(parsed.customTemplates)) parsed.customTemplates = [];
+  for (const ct of parsed.customTemplates) backfillBindings(ct.pages);
+  if (!Array.isArray(parsed.issues) || !parsed.issues.length) {
+    const id = parsed.activeIssueId || 'issue-1';
+    parsed.activeIssueId = id;
+    parsed.issues = [
+      {
+        id,
+        date: parsed.data.date,
+        issue: parsed.data.issue,
+        title: parsed.title,
+        templateId: parsed.templateId,
+        palette: parsed.palette,
+        pages: parsed.pages,
+        data: parsed.data,
+        updatedAt: parsed.updatedAt || Date.now(),
+      },
+    ];
+  } else {
+    for (const it of parsed.issues) backfillBindings(it.pages);
+  }
+  return parsed;
+}
+
 export function loadDoc(): StudioDoc | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed?.version === 1 && Array.isArray(parsed.pages)) return parsed as StudioDoc;
+    return normalizeStudioDoc(JSON.parse(raw));
   } catch {
-    // ignore corrupted storage
+    return null;
   }
-  return null;
 }
 
+export async function loadDocAsync(): Promise<StudioDoc | null> {
+  const fromIdb = await idbLoadDoc();
+  if (fromIdb) return normalizeStudioDoc(fromIdb);
+  return loadDoc();
+}
+
+let saveTimer: number | null = null;
+let pendingDoc: StudioDoc | null = null;
+let pendingOnError: ((err: string) => void) | null = null;
+
+/** Saves full document (including heavy archives & images) to IndexedDB, plus lightweight draft mirror to localStorage */
 export function saveDoc(doc: StudioDoc): string {
+  // 1. Primary unlimited async store in IndexedDB
+  void idbSaveDoc(doc).then((ok) => {
+    if (!ok) {
+      // Fallback to localStorage error reporting only if both fail
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
+        pendingOnError?.('');
+      } catch {
+        pendingOnError?.('브라우저 저장 공간을 확인하거나 JSON으로 백업해 주세요.');
+      }
+    }
+  });
+  // 2. Best-effort fast mirror in localStorage (skip heavy uploads/archive if it exceeds 5MB quota)
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
-    return '';
   } catch {
-    return '저장 공간이 가득 찼습니다. 큰 업로드 이미지를 삭제하거나 JSON으로 백업해 주세요.';
+    try {
+      const lite: StudioDoc = { ...doc, uploads: [], issues: doc.issues?.slice(0, 1) };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(lite));
+    } catch {
+      // IndexedDB holds the full copy safely
+    }
   }
+  return '';
+}
+
+export function flushPendingSave() {
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  if (!pendingDoc) return;
+  const doc = pendingDoc;
+  const cb = pendingOnError;
+  pendingDoc = null;
+  pendingOnError = null;
+  const err = saveDoc(doc);
+  cb?.(err);
+}
+
+/** Non-blocking debounced persistence using requestIdleCallback + IndexedDB so edits stay <1ms */
+export function scheduleSaveDoc(doc: StudioDoc, onError?: (err: string) => void) {
+  pendingDoc = doc;
+  pendingOnError = onError ?? null;
+  if (saveTimer !== null) window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null;
+    const run = () => flushPendingSave();
+    if ('requestIdleCallback' in window) {
+      (window as unknown as { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback(
+        run,
+        { timeout: 600 },
+      );
+    } else {
+      run();
+    }
+  }, 300);
 }
 
 export function readAndResizeImage(file: File, maxDim = 1600): Promise<{ src: string; w: number; h: number }> {

@@ -26,6 +26,13 @@ export type DataKind =
 
 export type StrokeStyle = 'solid' | 'dashed' | 'dotted';
 
+export type TextFieldBind =
+  | 'yearTitle'
+  | 'yearLead'
+  | 'coverVerse'
+  | 'coverVerseRef'
+  | 'orderMotto';
+
 export interface StudioEl {
   id: string;
   name: string;
@@ -49,6 +56,8 @@ export interface StudioEl {
 
   // Text / Typography
   text: string;
+  dataField?: TextFieldBind; // optional two-way binding to BulletinData text field
+  pinned?: boolean; // ★ 매주 수정할 문구 고정 표시
   font: string;
   fontSize: number; // pt
   fontWeight: number; // 400 | 500 | 700 | 800
@@ -76,6 +85,27 @@ export interface StudioEl {
 
   // Group
   children?: StudioEl[];
+}
+
+export interface SavedTemplate {
+  id: string;
+  name: string;
+  season: string;
+  palette: string[];
+  pages: StudioPage[];
+  createdAt: number;
+}
+
+export interface WeeklyIssue {
+  id: string;
+  date: string;
+  issue: string;
+  title: string;
+  templateId: string;
+  palette: string[];
+  pages: StudioPage[];
+  data: BulletinData;
+  updatedAt: number;
 }
 
 export interface StudioPage {
@@ -197,6 +227,9 @@ export interface StudioDoc {
   pages: StudioPage[];
   data: BulletinData;
   uploads: UploadedAsset[];
+  customTemplates?: SavedTemplate[];
+  issues?: WeeklyIssue[];
+  activeIssueId?: string;
   updatedAt: number;
 }
 
