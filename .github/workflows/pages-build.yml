@@ -1,6 +1,6 @@
-# main에 올라오면 GitHub Pages(브랜치 배포) 빌드를 한 번 더 요청한다.
-# Pages 설정은 그대로 두고, 자동 빌드가 빠지는 경우를 막기 위한 용도.
-name: Request Pages build
+# main에 올라오면 저장소에 커밋된 빌드 결과(index.html, assets/)를 GitHub Pages에 그대로 배포한다.
+# 빌드는 하지 않는다(로컬에서 npm run build 후 커밋). 브랜치 자동 배포가 빠지는 경우를 막기 위한 용도.
+name: Deploy Pages
 
 on:
   push:
@@ -8,13 +8,26 @@ on:
   workflow_dispatch:
 
 permissions:
+  contents: read
   pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 jobs:
-  request:
+  deploy:
     runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Request Pages build
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api -X POST "repos/${{ github.repository }}/pages/builds"
+      - uses: actions/checkout@v4
+      - name: Collect site files
+        run: mkdir _site && cp -r index.html assets .nojekyll _site/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
