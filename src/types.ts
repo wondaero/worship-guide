@@ -1,94 +1,143 @@
-export type SectionId = 'cover' | 'info' | 'news' | 'worship' | 'sermon' | 'servants';
+/** 인쇄 6칸 = 디자인 영역 6개 */
+export type SectionId = 'cover' | 'announce' | 'guide' | 'vision' | 'order' | 'message';
 
-export interface WorshipItem {
+/* ---------- 매주 바뀌는 것 (주보) ---------- */
+
+export interface OrderRow {
   id: string;
-  label: string; // 순서명 (예: 찬송)
-  detail: string; // 내용 (예: 104장)
-  person: string; // 담당 (예: 다같이)
-  standing: boolean; // 일어서서
+  kind: 'row' | 'sermon'; // sermon: 이 위치에 설교 블록(시리즈/제목/본문)을 넣는다
+  label: string; // 예배시작기도
+  person: string; // 강OO 집사
+  note: string; // (1부: 정OO 집사)
 }
 
-export interface NewsItem {
+export interface Service {
   id: string;
+  name: string; // 주일 낮 예배
+  rows: OrderRow[];
+}
+
+export interface NewsGroup {
+  id: string;
+  kind: 'text' | 'accounts'; // accounts: 설정의 통장 목록을 보여준다
   title: string;
+  /** 한 줄에 하나. numbered면 번호를 붙이고, '-'로 시작하는 줄은 앞 항목에 이어 붙는다 */
   body: string;
+  numbered: boolean;
 }
 
-export interface ServantItem {
+export interface Pair {
   id: string;
-  role: string;
-  thisWeek: string;
-  nextWeek: string;
-}
-
-export interface Sermon {
-  title: string;
-  scripture: string; // 본문 장절 (예: 이사야 9:1-7)
-  preacher: string;
-  text: string; // 본문 말씀
-  summary: string; // 설교 요약 / 노트
+  a: string; // 역할/구역
+  b: string; // 이름/담당
 }
 
 export interface Bulletin {
   id: string;
   date: string; // YYYY-MM-DD
-  title: string; // 주일 명칭 (예: 대림절 셋째 주일)
+  issue: string; // 호수. 비면 날짜로 자동 (2026-50)
   status: 'draft' | 'published';
   themeId: string;
-  coverVerse: string;
-  coverVerseRef: string;
-  worship: WorshipItem[];
-  sermon: Sermon;
-  news: NewsItem[];
-  prayer: string;
-  servants: ServantItem[];
+  sermon: { series: string; title: string; scripture: string; preacher: string };
+  services: Service[];
+  news: NewsGroup[];
+  serveNext: Pair[]; // 다음주 섬김안내
+  cleaning: Pair[]; // 청소 안내
+  message: { title: string; body: string }; // 말씀 에세이
   updatedAt: number;
 }
 
-export type Frame = 'none' | 'line' | 'double' | 'rounded';
+/* ---------- 가끔 바뀌는 것 (설정) ---------- */
+
+export interface WorshipTime {
+  id: string;
+  name: string;
+  time: string;
+  place: string;
+}
+
+export interface Account {
+  id: string;
+  purpose: string; // 건축헌금
+  bank: string; // 국민
+  number: string;
+  holder: string;
+}
+
+export interface Staff {
+  id: string;
+  role: string;
+  name: string;
+  phone: string;
+}
+
+export interface LinkQr {
+  id: string;
+  label: string; // 유튜브
+  url: string; // 비우면 모바일 주보 주소
+}
+
+export type HeadingKey = 'worship' | 'notice' | 'service' | 'announce' | 'vision' | 'order' | 'message';
+
+export interface Settings {
+  churchName: string;
+  denomination: string;
+  staff: Staff[];
+  address: string;
+  website: string;
+  fax: string;
+  links: LinkQr[];
+  publicUrl: string;
+
+  yearTitle: string; // 2026 하나님의 부르심
+  yearLead: string; // 공의를 심고 인애를 거두라. 마침내
+  coverVerse: string; // 붓글씨 말씀 (이미지가 없을 때 글자로)
+  coverVerseRef: string;
+  coverImage: string; // 붓글씨 이미지 data URL
+
+  orderMotto: string; // 신령과 진정으로 예배할지니라 (요 4:24)
+
+  vision: { heading: string; intro: string; goals: string };
+  worshipTimes: WorshipTime[];
+  accounts: Account[];
+  headings: Record<HeadingKey, { ko: string; en: string }>;
+
+  print: {
+    outer: [number, number, number]; // 바깥면 왼쪽→오른쪽 칸 폭(mm)
+    offsetX: number;
+    offsetY: number;
+    guides: boolean;
+  };
+}
+
+/* ---------- 디자인 ---------- */
+
+export type Frame = 'none' | 'line' | 'dashed' | 'rounded';
 
 export interface SectionStyle {
   bg: string;
   fg: string;
-  accent: string;
+  accent: string; // 제목 띠 색
+  accent2: string; // 보조 띠/번호 색
+  soft: string; // 흐린 상자 배경
   titleFont: string;
-  titleSize: number; // pt
+  titleSize: number; // pt (제목 띠 글자)
   frame: Frame;
-  bgImage: string; // data URL, 비어 있으면 없음
-  bgImageOpacity: number; // 0~1
+  bgImage: string;
+  bgImageOpacity: number;
 }
 
 export interface Theme {
   id: string;
   name: string;
   bodyFont: string;
+  handFont: string; // 손글씨 (비전, 표어)
+  brushFont: string; // 표지 말씀 (이미지 없을 때)
   sections: Record<SectionId, SectionStyle>;
 }
 
-export interface PrintSettings {
-  /** 바깥면 왼쪽→오른쪽 칸 폭(mm): [접혀 들어가는 면, 뒷표지, 앞표지] */
-  outer: [number, number, number];
-  /** 안쪽면(뒷면) 위치 보정(mm) */
-  offsetX: number;
-  offsetY: number;
-  guides: boolean;
-}
-
-export interface Settings {
-  churchName: string;
-  churchNameEn: string;
-  motto: string;
-  mottoVerse: string;
-  pastor: string;
-  address: string;
-  phone: string;
-  worshipTimes: string;
-  publicUrl: string; // QR에 넣을 주소. 비면 현재 주소 사용
-  print: PrintSettings;
-}
-
 export interface Db {
-  version: 1;
+  version: 2;
   settings: Settings;
   themes: Theme[];
   bulletins: Bulletin[];

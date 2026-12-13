@@ -1,75 +1,153 @@
-import type { Bulletin, Db } from './types';
+/** 샘플 데이터. 저장소가 공개이므로 실제 이름·전화·계좌는 넣지 않는다. */
+import type { Bulletin, Db, OrderRow } from './types';
 import { PRESET_THEMES } from './theme';
 
 let n = 0;
 const i = () => `s${++n}`;
+const row = (label: string, person: string, note = ''): OrderRow => ({ id: i(), kind: 'row', label, person, note });
+const sermonRow = (): OrderRow => ({ id: i(), kind: 'sermon', label: '', person: '', note: '' });
 
-const worship = (rows: [string, string, string, boolean?][]) =>
-  rows.map(([label, detail, person, standing]) => ({ id: i(), label, detail, person, standing: !!standing }));
-
-const advent3: Bulletin = {
+const sample: Bulletin = {
   id: 'b-sample-1',
   date: '2026-12-13',
-  title: '대림절 셋째 주일',
+  issue: '',
   status: 'published',
-  themeId: 'advent',
-  coverVerse: '흑암에 행하던 백성이 큰 빛을 보고 사망의 그늘진 땅에 거주하던 자에게 빛이 비치도다',
-  coverVerseRef: '이사야 9:2',
-  worship: worship([
-    ['예배의 부름', '시편 96:1-3', '인도자', true],
-    ['찬송', '104장 곧 오소서 임마누엘', '다같이', true],
-    ['신앙고백', '사도신경', '다같이', true],
-    ['대림절 촛불 점화', '세 번째 초', '김OO 가정'],
-    ['기도', '', '박OO 장로'],
-    ['성경봉독', '이사야 9:1-7', '인도자'],
-    ['찬양', '평화의 왕', '시온 찬양대'],
-    ['설교', '어둠 속에 비친 큰 빛', '담임목사'],
-    ['찬송', '122장 참 반가운 성도여', '다같이', true],
-    ['봉헌', '', '다같이'],
-    ['교회 소식', '', '인도자'],
-    ['축도', '', '담임목사', true],
-  ]),
-  sermon: {
-    title: '어둠 속에 비친 큰 빛',
-    scripture: '이사야 9:1-7',
-    preacher: '담임목사',
-    text: '흑암에 행하던 백성이 큰 빛을 보고 사망의 그늘진 땅에 거주하던 자에게 빛이 비치도다 … 이는 한 아기가 우리에게 났고 한 아들을 우리에게 주신 바 되었는데 그의 어깨에는 정사를 메었고 그의 이름은 기묘자라, 모사라, 전능하신 하나님이라, 영존하시는 아버지라, 평강의 왕이라 할 것임이라',
-    summary:
-      '1. 빛은 어둠이 가장 깊은 곳에 먼저 비칩니다.\n2. 그 빛은 한 아기로 오셨습니다.\n3. 평강의 왕을 기다리는 사람은 오늘 평강을 삽니다.',
-  },
+  themeId: 'basic',
+  sermon: { series: '믿음의 성격 2', title: '하나님과의 관계 재구성', scripture: '요 21:17-19', preacher: '' },
+  services: [
+    {
+      id: i(),
+      name: '주일 낮 예배',
+      rows: [
+        row('예배시작기도', '김OO 집사', '(1부: 이OO 집사)'),
+        row('찬양과 경배', '다 같 이'),
+        row('헌금', '박OO 집사'),
+        row('인사와 광고', '다 같 이'),
+        row('설교 본문', '다 같 이'),
+        row('설교', '담임목사'),
+        sermonRow(),
+        row('찬양과 경배', '다 같 이'),
+        row('성령의 사역', '성령의 인도'),
+        row('식사와 교제', '다 같 이'),
+      ],
+    },
+    {
+      id: i(),
+      name: '주일 오후 예배',
+      rows: [row('찬양과 경배', '다 같 이'), row('설교 본문', '다 같 이')],
+    },
+  ],
   news: [
-    { id: i(), title: '성탄 감사예배', body: '12월 25일(금) 오전 11시, 온 가족이 함께 드립니다. 예배 후 점심 식사가 있습니다.' },
-    { id: i(), title: '송구영신예배', body: '12월 31일(목) 밤 11시. 새해 말씀 카드를 나눕니다.' },
-    { id: i(), title: '성탄 선물 나눔', body: '지역 아동센터에 보낼 선물을 12월 20일까지 로비에 놓아 주세요.' },
-    { id: i(), title: '새가족 환영', body: '오늘 처음 오신 분들을 환영합니다. 예배 후 새가족실로 안내해 드립니다.' },
+    { id: i(), kind: 'text', title: '교회 비전프로젝트', body: '"우리 교회가 다음 세대까지 이어지기를" (샘플 문구)', numbered: false },
+    { id: i(), kind: 'accounts', title: '통장 안내', body: '', numbered: false },
+    {
+      id: i(),
+      kind: 'text',
+      title: '교회 사역 안내',
+      numbered: true,
+      body: [
+        '아픈 지체들의 회복을 위해서 기도해 주시기 바랍니다.',
+        '선교지와 다음 세대 사역에 관심과 기도 부탁드립니다.',
+        '교회학교 섬길 교사를 모집합니다. 교육부서에 문의해 주세요.',
+        '청소년부 단기선교가 있습니다.',
+        '- 후원: 000-0000-0000 (샘플)',
+        '다음 주일 오후에 각 기관 총회가 있습니다.',
+        '성탄 축제 예배 및 모임이 성탄절 오전 10시에 있습니다.',
+      ].join('\n'),
+    },
   ],
-  prayer: '나라와 민족을 위해\n병중에 있는 성도들의 회복을 위해\n성탄을 준비하는 다음 세대를 위해',
-  servants: [
-    { id: i(), role: '대표기도', thisWeek: '박OO 장로', nextWeek: '이OO 권사' },
-    { id: i(), role: '성경봉독', thisWeek: '최OO 집사', nextWeek: '정OO 집사' },
-    { id: i(), role: '안내', thisWeek: '2교구', nextWeek: '3교구' },
-    { id: i(), role: '헌금위원', thisWeek: '한OO, 윤OO', nextWeek: '강OO, 조OO' },
-    { id: i(), role: '식사', thisWeek: '여전도회', nextWeek: '남선교회' },
+  serveNext: [
+    { id: i(), a: '예배 안내', b: '최OO' },
+    { id: i(), a: '기도', b: '예배 인도자' },
+    { id: i(), a: '봉헌', b: '정OO' },
+    { id: i(), a: '청소 관리', b: '목장별' },
   ],
+  cleaning: [
+    { id: i(), a: '본당', b: '1목장' },
+    { id: i(), a: '2층 홀', b: '2목장' },
+    { id: i(), a: '2층 화장실', b: '2목장' },
+    { id: i(), a: '3층 화장실', b: '교역자' },
+  ],
+  message: {
+    title: '',
+    body: [
+      '하나님께서 우리를 부르신 것은 공의를 심고 인애를 거두는 삶을 살게 하기 위함입니다. 그 삶을 살기 위해 가장 먼저 필요한 것은 믿음입니다.',
+      '믿음은 하나님에 관한 지식에 동의하는 것이 아니라, 인격이신 하나님을 신뢰하는 것입니다. 믿음은 하나님과의 관계를 새롭게 하고, 그 관계 위에서 자랍니다.',
+      '베드로는 주님을 세 번 부인했지만, 주님은 그를 찾아오셔서 세 번 물으셨습니다. "네가 나를 사랑하느냐." 무너진 관계는 주님의 질문으로 다시 세워졌습니다.',
+      '이번 한 주, 우리의 믿음이 정보가 아니라 관계가 되도록 주님의 물음 앞에 정직하게 서기를 바랍니다. (샘플 글)',
+    ].join('\n'),
+  },
   updatedAt: Date.now(),
 };
 
 export function seed(): Db {
   return {
-    version: 1,
+    version: 2,
     settings: {
-      churchName: '우리교회',
-      churchNameEn: 'Our Church',
-      motto: '빛 가운데 함께 걷는 교회',
-      mottoVerse: '요한일서 1:7',
-      pastor: '홍OO 목사',
-      address: '서울시 OO구 OO로 00',
-      phone: '02-000-0000',
-      worshipTimes: '주일 1부 오전 9시\n주일 2부 오전 11시\n수요예배 저녁 7시 30분\n새벽기도 오전 5시 30분',
+      churchName: '샘플교회',
+      denomination: '기독교한국OO회',
+      staff: [
+        { id: i(), role: '담임목사', name: '홍OO', phone: '010-0000-0000' },
+        { id: i(), role: '교육전도사', name: '김OO', phone: '010-0000-0000' },
+      ],
+      address: '서울특별시 OO구 OO로 00',
+      website: 'www.example.org',
+      fax: '(FAX) 000-0000',
+      links: [
+        { id: i(), label: '유튜브', url: 'https://www.youtube.com/' },
+        { id: i(), label: '모바일 주보', url: '' },
+      ],
       publicUrl: '',
+      yearTitle: '2026 하나님의 부르심',
+      yearLead: '공의를 심고 인애를 거두라. 마침내',
+      coverVerse: '여호와께서 오사 공의를 비처럼 너희에게 내리시리라',
+      coverVerseRef: '호 10:12',
+      coverImage: '',
+      orderMotto: '신령과 진정으로 예배할지니라 (요 4:24)',
+      vision: {
+        heading: '샘플교회는',
+        intro:
+          '어느 시대에나 변함없이 우리 주변에서 일하시는 하나님의 행하심을 보고, 하나님의 일에 동참하기를 열망합니다. 예수 그리스도의 삶이 우리를 통해 살아지기를 갈망하며, 이 비전을 이루기 위해 다음의 목표들을 가지고 있습니다.',
+        goals: [
+          '우리 교회는 무엇보다도\n하나님과의 친밀한 관계를 추구합니다.',
+          '우리 교회는 마음을 다하여\n신령과 진정으로 예배하기를 소원합니다.',
+          '우리 교회는 말씀을 통해\n예수님의 성품을 닮아가기를 추구합니다.',
+          '우리 교회는 서로 사랑하며\n함께 세워지는 공동체를 추구합니다.',
+          '우리 교회는 다음 세대를 위한\n하나님의 일에 쓰임받기를 추구합니다.',
+          '우리 교회는 세계 선교를 위한\n하나님의 일에 쓰임받기를 추구합니다.',
+        ].join('\n\n'),
+      },
+      worshipTimes: [
+        { id: i(), name: '1부 예배', time: '08:45', place: '지하본당' },
+        { id: i(), name: '2부 예배', time: '11:00', place: '지하본당' },
+        { id: i(), name: '3부 예배', time: '19:00', place: '지하본당' },
+        { id: i(), name: '유치부 예배', time: '11:45', place: '2층 유치부실' },
+        { id: i(), name: '주일학교 예배', time: '11:00', place: '2층 주일학교실' },
+        { id: i(), name: '중고등부 예배', time: '11:00', place: '3층 중고등부실' },
+        { id: i(), name: '청년부 모임', time: '14:00', place: '3층 청년부실' },
+        { id: i(), name: '수요 예배', time: '19:30', place: '지하본당' },
+        { id: i(), name: '금요 기도회', time: '19:30', place: '지하본당' },
+        { id: i(), name: '새벽 기도', time: '06:00', place: '지하본당' },
+        { id: i(), name: '목장 모임', time: '', place: '정해진 시간 & 정해진 장소' },
+      ],
+      accounts: [
+        { id: i(), purpose: '다음세대', bank: '우리', number: '0000-000-000000', holder: '샘플교회' },
+        { id: i(), purpose: '건축헌금', bank: '국민', number: '000000-00-000000', holder: '샘플교회' },
+        { id: i(), purpose: '선교헌금', bank: '국민', number: '000000-00-000000', holder: '샘플교회' },
+        { id: i(), purpose: '구제헌금', bank: '신한', number: '000-000-000000', holder: '샘플교회' },
+      ],
+      headings: {
+        worship: { ko: '예배 안내', en: 'WORSHIP' },
+        notice: { ko: '다음주 섬김안내', en: 'NOTICE' },
+        service: { ko: '청소 안내', en: 'SERVICE' },
+        announce: { ko: '교회소식', en: 'ANNOUNCEMENT' },
+        vision: { ko: '교회비전', en: 'VISION' },
+        order: { ko: '예배 순서', en: 'WORSHIP' },
+        message: { ko: '말씀 에세이', en: 'MESSAGE' },
+      },
       print: { outer: [97, 100, 100], offsetX: 0, offsetY: 0, guides: true },
     },
     themes: structuredClone(PRESET_THEMES),
-    bulletins: [advent3],
+    bulletins: [sample],
   };
 }

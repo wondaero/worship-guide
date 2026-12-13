@@ -2,80 +2,64 @@ import type { SectionId, SectionStyle, Theme } from './types';
 
 export const SECTION_LABELS: Record<SectionId, string> = {
   cover: '앞표지',
-  info: '뒷표지 (교회 정보)',
-  news: '교회 소식',
-  worship: '예배 순서',
-  sermon: '말씀',
-  servants: '섬기는 이',
+  announce: '뒷표지 · 교회소식',
+  guide: '접는 면 · 예배안내/섬김/청소',
+  vision: '안쪽 왼쪽 · 교회비전',
+  order: '안쪽 가운데 · 예배 순서',
+  message: '안쪽 오른쪽 · 말씀 에세이',
 };
-
-export const SECTION_ORDER: SectionId[] = ['cover', 'info', 'news', 'worship', 'sermon', 'servants'];
+export const SECTION_ORDER: SectionId[] = ['cover', 'announce', 'guide', 'vision', 'order', 'message'];
 
 export const FONTS = [
-  'Noto Serif KR',
-  'Nanum Myeongjo',
-  'Gowun Batang',
+  'Nanum Gothic',
   'Noto Sans KR',
   'Gowun Dodum',
+  'Nanum Myeongjo',
+  'Noto Serif KR',
+  'Gowun Batang',
+  'Nanum Pen Script',
+  'Nanum Brush Script',
+  'Gaegu',
   'Do Hyeon',
 ];
 
+const SANS = ['Nanum Gothic', 'Noto Sans KR', 'Gowun Dodum', 'Do Hyeon'];
+const HAND = ['Nanum Pen Script', 'Nanum Brush Script', 'Gaegu'];
 export const fontStack = (f: string) =>
-  `'${f}', ${f.includes('Sans') || f.includes('Dodum') || f.includes('Hyeon') ? 'sans-serif' : 'serif'}`;
+  `'${f}', ${SANS.includes(f) ? 'sans-serif' : HAND.includes(f) ? 'cursive' : 'serif'}`;
 
-const base = (o: Partial<SectionStyle> = {}): SectionStyle => ({
+const st = (o: Partial<SectionStyle> = {}): SectionStyle => ({
   bg: '#ffffff',
-  fg: '#1f2230',
-  accent: '#7a1f2b',
-  titleFont: 'Noto Serif KR',
-  titleSize: 15,
+  fg: '#2b2a28',
+  accent: '#8c8455',
+  accent2: '#a8887b',
+  soft: '#f3efe9',
+  titleFont: 'Nanum Gothic',
+  titleSize: 10,
   frame: 'none',
   bgImage: '',
-  bgImageOpacity: 0.35,
+  bgImageOpacity: 0.3,
   ...o,
 });
 
-const all = (o: Partial<SectionStyle>, cover: Partial<SectionStyle>): Record<SectionId, SectionStyle> => ({
-  cover: base({ ...o, ...cover }),
-  info: base(o),
-  news: base(o),
-  worship: base(o),
-  sermon: base(o),
-  servants: base(o),
-});
+/** 올리브 = o, 모브 = m */
+function make(id: string, name: string, o: string, m: string, soft: string, extra: Partial<Record<SectionId, Partial<SectionStyle>>> = {}): Theme {
+  const olive = { accent: o, accent2: m, soft };
+  const mauve = { accent: m, accent2: o, soft };
+  const base: Record<SectionId, SectionStyle> = {
+    cover: st({ ...mauve }),
+    announce: st({ ...olive }),
+    guide: st({ ...mauve }),
+    vision: st({ ...olive }),
+    order: st({ ...mauve }),
+    message: st({ ...olive }),
+  };
+  for (const k of Object.keys(extra) as SectionId[]) Object.assign(base[k], extra[k]);
+  return { id, name, bodyFont: 'Nanum Gothic', handFont: 'Nanum Pen Script', brushFont: 'Nanum Brush Script', sections: base };
+}
 
 export const PRESET_THEMES: Theme[] = [
-  {
-    id: 'basic',
-    name: '기본',
-    bodyFont: 'Noto Sans KR',
-    sections: all(
-      { accent: '#7a1f2b' },
-      { bg: '#f4efe6', fg: '#2a1e18', titleFont: 'Nanum Myeongjo', titleSize: 26 },
-    ),
-  },
-  {
-    id: 'advent',
-    name: '대림절',
-    bodyFont: 'Noto Sans KR',
-    sections: {
-      ...all(
-        { accent: '#4b2a6b', titleFont: 'Noto Serif KR' },
-        { bg: '#2e1a47', fg: '#f3ecff', accent: '#d9c27a', titleFont: 'Noto Serif KR', titleSize: 26 },
-      ),
-      sermon: base({ bg: '#f6f2fb', fg: '#24182f', accent: '#4b2a6b', frame: 'line' }),
-    },
-  },
-  {
-    id: 'christmas',
-    name: '성탄',
-    bodyFont: 'Gowun Dodum',
-    sections: {
-      ...all(
-        { accent: '#8b1e2d', titleFont: 'Gowun Batang' },
-        { bg: '#8b1e2d', fg: '#fff7ea', accent: '#e2b857', titleFont: 'Gowun Batang', titleSize: 28 },
-      ),
-      worship: base({ accent: '#8b1e2d', titleFont: 'Gowun Batang', frame: 'double' }),
-    },
-  },
+  make('basic', '기본 (올리브·모브)', '#8c8455', '#a8887b', '#f3efe9'),
+  make('advent', '대림절', '#5b4a7a', '#9a7fa8', '#f2eef6'),
+  make('christmas', '성탄', '#2f5d4a', '#a33a3a', '#f4efe6', { cover: { bg: '#fbf6ee' } }),
 ];

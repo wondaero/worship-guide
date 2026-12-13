@@ -36,7 +36,7 @@ export function AdminHome() {
               <li key={b.id}>
                 <div>
                   <strong>{formatDate(b.date)}</strong>
-                  <span>{b.title}</span>
+                  <span>{b.sermon.title}</span>
                 </div>
                 <span className={`badge ${b.status}`}>{b.status === 'published' ? '발행됨' : '임시저장'}</span>
                 <div className="actions">

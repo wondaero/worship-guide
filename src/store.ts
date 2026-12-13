@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react';
 import type { Bulletin, Db } from './types';
 import { seed } from './seed';
 
-const KEY = 'worship-guide:v1';
+const KEY = 'worship-guide:v2';
 const subs = new Set<() => void>();
 
 function load(): Db {
@@ -14,7 +14,7 @@ function load(): Db {
     const raw = localStorage.getItem(KEY);
     if (raw) {
       const d = JSON.parse(raw);
-      if (d?.version === 1) return d as Db;
+      if (d?.version === 2) return d as Db;
     }
   } catch {
     /* 저장소를 못 쓰면 샘플로 시작 */
@@ -103,10 +103,15 @@ export function createNext(): string {
     copy.date = date;
     copy.status = 'draft';
     copy.updatedAt = Date.now();
-    copy.worship.forEach((w) => (w.id = uid()));
+    copy.issue = '';
+    copy.services.forEach((s) => {
+      s.id = uid();
+      s.rows.forEach((r) => (r.id = uid()));
+    });
     copy.news.forEach((w) => (w.id = uid()));
-    // 봉사자: 지난주의 '다음 주'가 이번 주로 올라온다
-    copy.servants = copy.servants.map((s) => ({ ...s, id: uid(), thisWeek: s.nextWeek, nextWeek: '' }));
+    copy.serveNext.forEach((w) => (w.id = uid()));
+    copy.cleaning.forEach((w) => (w.id = uid()));
+    copy.message = { title: '', body: '' }; // 에세이는 매주 새로 쓴다
     d.bulletins.push(copy);
   });
   return id;
@@ -120,3 +125,15 @@ export function formatDate(date: string) {
 export function viewerBaseUrl(d: Db) {
   return d.settings.publicUrl.trim() || location.origin + location.pathname;
 }
+
+/** 그 해 몇 번째 주일인지로 호수를 만든다 (2026-12-13 → 2026-50) */
+export function autoIssue(date: string) {
+  const [y, m, d] = date.split('-').map(Number);
+  const t = new Date(y, m - 1, d);
+  const jan1 = new Date(y, 0, 1);
+  const firstSun = new Date(y, 0, 1 + ((7 - jan1.getDay()) % 7));
+  const w = Math.floor((t.getTime() - firstSun.getTime()) / (7 * 864e5)) + 1;
+  return `${y}-${String(Math.max(1, w)).padStart(2, '0')}`;
+}
+export const issueOf = (b: Bulletin) => b.issue.trim() || autoIssue(b.date);
+export const dotDate = (date: string) => date.replace(/-/g, '.');

@@ -64,7 +64,7 @@ export function ListEditor<T extends { id: string }>({
 }
 
 /** 업로드 이미지를 줄여서 data URL로 (localStorage 용량 보호) */
-export function readImage(file: File, max = 1400): Promise<string> {
+export function readImage(file: File, max = 1400, type = 'image/jpeg'): Promise<string> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -75,7 +75,7 @@ export function readImage(file: File, max = 1400): Promise<string> {
       c.height = Math.round(img.height * s);
       c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
-      resolve(c.toDataURL('image/jpeg', 0.82));
+      resolve(c.toDataURL(type, 0.82));
     };
     img.onerror = reject;
     img.src = url;
