@@ -21,6 +21,9 @@ interface LeftStudioPanelProps {
   selectedIds: string[];
   overflowMap: Record<string, boolean>;
   onApplyTemplate: (templateId: string) => void;
+  onSaveCustomTemplate: (name: string, season: string) => void;
+  onApplyCustomTemplate: (id: string) => void;
+  onDeleteCustomTemplate: (id: string) => void;
   onAddElement: (el: StudioEl) => void;
   onUploadAsset: (asset: UploadedAsset) => void;
   onRemoveAsset: (id: string) => void;
@@ -30,6 +33,8 @@ interface LeftStudioPanelProps {
   onReorderLayer: (id: string, dir: 'up' | 'down') => void;
   onOpenContentDrawer: () => void;
 }
+
+const SEASON_TAGS = ['일반주일', '대림·성탄', '사순·부활', '감사절', '여름·선교', '특별행사'] as const;
 
 const RAIL_ITEMS: Array<{ id: LeftTab; label: string; icon: () => JSX.Element }> = [
   { id: 'templates', label: '템플릿', icon: UiIcon.Template },
@@ -60,6 +65,9 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
   selectedIds,
   overflowMap,
   onApplyTemplate,
+  onSaveCustomTemplate,
+  onApplyCustomTemplate,
+  onDeleteCustomTemplate,
   onAddElement,
   onUploadAsset,
   onRemoveAsset,
@@ -72,11 +80,15 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploadErr, setUploadErr] = useState('');
   const [dragOver, setDragOver] = useState(false);
+  const [savingTpl, setSavingTpl] = useState(false);
+  const [tplName, setTplName] = useState('');
+  const [tplSeason, setTplSeason] = useState<string>('일반주일');
 
   const primary = doc.palette[0] || '#6f7548';
   const secondary = doc.palette[1] || '#a87d6f';
   const soft = doc.palette[2] || '#f0ebe0';
   const ink = doc.palette[3] || '#2b2a28';
+  const customTemplates = doc.customTemplates ?? [];
 
   const handleFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -113,6 +125,14 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
     );
   };
 
+  const submitSaveTemplate = () => {
+    const clean = tplName.trim();
+    if (!clean) return;
+    onSaveCustomTemplate(clean, tplSeason);
+    setTplName('');
+    setSavingTpl(false);
+  };
+
   return (
     <aside className="left-studio">
       {/* Far-left Icon Rail */}
@@ -139,9 +159,95 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
         {tab === 'templates' && (
           <div className="drawer-body">
             <div className="drawer-head">
-              <h2>주보 템플릿</h2>
-              <p>디자인만 교체되며 입력한 교회·설교 내용은 그대로 유지됩니다.</p>
+              <h2>시즌 템플릿</h2>
+              <p>디자인만 교체되며 입력한 교회·설교 글자는 그대로 유지됩니다.</p>
             </div>
+
+            {/* Save Current Design as Reusable Season Template */}
+            <div className="save-tpl-box">
+              {!savingTpl ? (
+                <button
+                  type="button"
+                  className="btn-accent-full"
+                  style={{ marginBottom: 0 }}
+                  onClick={() => setSavingTpl(true)}
+                >
+                  + 내 시즌 템플릿으로 저장
+                </button>
+              ) : (
+                <div className="save-tpl-form">
+                  <input
+                    type="text"
+                    placeholder="예: 2026 성탄절 우리교회"
+                    value={tplName}
+                    autoFocus
+                    onChange={(e) => setTplName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') submitSaveTemplate();
+                      if (e.key === 'Escape') setSavingTpl(false);
+                    }}
+                  />
+                  <div className="season-pills">
+                    {SEASON_TAGS.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        className={tplSeason === s ? 'active' : ''}
+                        onClick={() => setTplSeason(s)}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid-2">
+                    <button type="button" className="btn-sm primary-sm" onClick={submitSaveTemplate}>
+                      저장
+                    </button>
+                    <button type="button" className="btn-sm" onClick={() => setSavingTpl(false)}>
+                      취소
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {customTemplates.length > 0 && (
+              <div className="drawer-sec">
+                <h3>내 저장 시즌 템플릿 ({customTemplates.length})</h3>
+                <div className="saved-tpl-list">
+                  {customTemplates.map((ct) => (
+                    <div key={ct.id} className={`saved-tpl-item${doc.templateId === ct.id ? ' active' : ''}`}>
+                      <button
+                        type="button"
+                        className="saved-tpl-pick"
+                        onClick={() => onApplyCustomTemplate(ct.id)}
+                      >
+                        <div className="saved-tpl-top">
+                          <strong>{ct.name}</strong>
+                          <span className="tpl-tag">{ct.season}</span>
+                        </div>
+                        <div className="tpl-swatches">
+                          {ct.palette.slice(0, 5).map((c, idx) => (
+                            <i key={idx} style={{ background: c }} />
+                          ))}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        className="saved-tpl-del"
+                        title="템플릿 삭제"
+                        onClick={() => onDeleteCustomTemplate(ct.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="drawer-sec">
+              <h3>기본 제공 템플릿 ({TEMPLATES.length})</h3>
             <div className="tpl-list">
               {TEMPLATES.map((tpl) => {
                 const active = doc.templateId === tpl.id;
@@ -192,6 +298,7 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
                   </button>
                 );
               })}
+            </div>
             </div>
           </div>
         )}

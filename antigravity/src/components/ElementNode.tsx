@@ -44,6 +44,8 @@ export const ElementNode = memo(function ElementNode({
     }
   }, [isEditing]);
 
+  const resolvedText = el.type === 'text' && el.dataField ? data[el.dataField] : el.text;
+
   // O(log N) binary-search auto-fit with memoized cache key (max 6 layout reads, 0 on cache hit)
   useLayoutEffect(() => {
     if (el.type !== 'text' && el.type !== 'data') return;
@@ -54,7 +56,7 @@ export const ElementNode = memo(function ElementNode({
 
     const contentSig =
       el.type === 'text'
-        ? el.text
+        ? resolvedText
         : `${el.dataKind}:${data.date}:${data.sermon.title}:${data.news.length}:${data.services.length}:${data.message.body.length}:${data.worshipTimes.length}:${data.serveNext.length}:${data.cleaning.length}:${data.accounts.length}:${data.vision.goals.length}`;
     const cacheKey = `${el.type}|${el.w}|${el.h}|${el.fontSize}|${el.font}|${el.lineHeight}|${el.letterSpacing}|${el.padX}|${el.padY}|${el.autoFit ? 1 : 0}|${contentSig}`;
 
@@ -71,7 +73,7 @@ export const ElementNode = memo(function ElementNode({
     el.letterSpacing,
     el.padX,
     el.padY,
-    el.text,
+    resolvedText,
     el.dataKind,
     el.autoFit,
     data,
@@ -203,7 +205,7 @@ export const ElementNode = memo(function ElementNode({
               ref={textareaRef}
               className="st-inline-editor"
               style={textCss}
-              value={el.text}
+              value={resolvedText}
               onPointerDown={(e) => e.stopPropagation()}
               onChange={(e) => onCommitText?.(el.id, e.target.value)}
               onBlur={() => onStopEdit?.()}
@@ -216,7 +218,7 @@ export const ElementNode = memo(function ElementNode({
             />
           ) : (
             <div ref={innerRef} className="st-text-inner" style={textCss}>
-              {el.text || ' '}
+              {resolvedText || ' '}
             </div>
           )}
         </div>

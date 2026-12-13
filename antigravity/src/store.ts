@@ -278,12 +278,55 @@ export function addDays(dateStr: string, days: number): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
+const NAME_TO_BIND: Record<string, StudioEl['dataField']> = {
+  '올해 주제': 'yearTitle',
+  '표어 부제': 'yearLead',
+  '표지 말씀 캘리': 'coverVerse',
+  '표지 말씀 장절': 'coverVerseRef',
+  '예배 표어': 'orderMotto',
+};
+
+function backfillBindings(pages: StudioDoc['pages']) {
+  for (const p of pages) {
+    for (const el of p.elements) {
+      if (el.type === 'text' && !el.dataField && NAME_TO_BIND[el.name]) {
+        el.dataField = NAME_TO_BIND[el.name];
+      }
+    }
+  }
+}
+
 export function loadDoc(): StudioDoc | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed?.version === 1 && Array.isArray(parsed.pages)) return parsed as StudioDoc;
+    if (parsed?.version === 1 && Array.isArray(parsed.pages)) {
+      const doc = parsed as StudioDoc;
+      backfillBindings(doc.pages);
+      if (!Array.isArray(doc.customTemplates)) doc.customTemplates = [];
+      for (const ct of doc.customTemplates) backfillBindings(ct.pages);
+      if (!Array.isArray(doc.issues) || !doc.issues.length) {
+        const id = doc.activeIssueId || 'issue-1';
+        doc.activeIssueId = id;
+        doc.issues = [
+          {
+            id,
+            date: doc.data.date,
+            issue: doc.data.issue,
+            title: doc.title,
+            templateId: doc.templateId,
+            palette: doc.palette,
+            pages: doc.pages,
+            data: doc.data,
+            updatedAt: doc.updatedAt || Date.now(),
+          },
+        ];
+      } else {
+        for (const it of doc.issues) backfillBindings(it.pages);
+      }
+      return doc;
+    }
   } catch {
     // ignore corrupted storage
   }

@@ -307,6 +307,7 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
       w: 84,
       h: 14,
       text: data.yearTitle,
+      dataField: 'yearTitle',
       font: spec.handFont,
       fontSize: spec.handFont === 'Nanum Pen Script' ? 21 : 14.5,
       fontWeight: 700,
@@ -322,6 +323,7 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
       w: 84,
       h: 7,
       text: data.yearLead,
+      dataField: 'yearLead',
       font: spec.bodyFont,
       fontSize: 7.8,
       color: spec.secondary,
@@ -335,6 +337,7 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
       w: 84,
       h: 44,
       text: data.coverVerse,
+      dataField: 'coverVerse',
       font: spec.brushFont,
       fontSize: spec.brushFont === 'Nanum Brush Script' ? 26 : 16,
       fontWeight: 700,
@@ -351,6 +354,7 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
       w: 84,
       h: 7,
       text: data.coverVerseRef,
+      dataField: 'coverVerseRef',
       font: spec.titleFont,
       fontSize: 8.2,
       color: spec.ink,
@@ -455,6 +459,7 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
       w: 86,
       h: 9,
       text: data.orderMotto,
+      dataField: 'orderMotto',
       font: spec.handFont,
       fontSize: spec.handFont === 'Nanum Pen Script' ? 14.5 : 9.5,
       color: spec.secondary,
@@ -652,6 +657,32 @@ const SPECS: Array<{
       headerStyle: 'pill',
     },
   },
+  {
+    meta: {
+      id: 'easter-spring',
+      name: '부활 · 봄 은혜',
+      tag: '부활절 · 봄',
+      description: '산뜻한 세이지 그린과 로즈 골드 포인트의 부활절·봄 절기 주보',
+      palette: ['#fafcf9', '#243028', '#3c6e57', '#b57b6c', '#ebf3ee'],
+      previewBg: '#fafcf9',
+    },
+    spec: {
+      id: 'easter-spring',
+      bg: '#fafcf9',
+      coverBg: '#f2f7f3',
+      ink: '#243028',
+      primary: '#3c6e57',
+      secondary: '#b57b6c',
+      soft: '#ebf3ee',
+      bodyFont: 'Gowun Batang',
+      titleFont: 'Noto Serif KR',
+      handFont: 'Nanum Pen Script',
+      brushFont: 'Nanum Brush Script',
+      coverIcon: 'cross-serif',
+      headerStyle: 'editorial',
+      coverFrame: true,
+    },
+  },
 ];
 
 export const TEMPLATES: TemplatePreset[] = SPECS.map(({ meta, spec }) => ({
@@ -663,9 +694,12 @@ export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
   const data = defaultBulletinData();
   const tpl = TEMPLATES.find((t) => t.id === templateId) ?? TEMPLATES[0];
   const { pages, palette } = tpl.build(data);
+  const now = Date.now();
+  const firstId = 'issue-1';
+  const title = `${data.date} 주일예배 주보`;
   return {
     version: 1,
-    title: `${data.date} 주일예배 주보`,
+    title,
     templateId: tpl.id,
     format: 'trifold-a4',
     foldWidths: [97, 100, 100],
@@ -676,6 +710,21 @@ export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
     pages,
     data,
     uploads: [],
-    updatedAt: Date.now(),
+    customTemplates: [],
+    activeIssueId: firstId,
+    issues: [
+      {
+        id: firstId,
+        date: data.date,
+        issue: data.issue,
+        title,
+        templateId: tpl.id,
+        palette,
+        pages,
+        data,
+        updatedAt: now,
+      },
+    ],
+    updatedAt: now,
   };
 }

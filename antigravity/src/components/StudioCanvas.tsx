@@ -38,6 +38,9 @@ interface StudioCanvasProps {
   onZoomChange: (z: number | null) => void;
   overflowMap: Record<string, boolean>;
   onOverflow: (id: string, over: boolean) => void;
+  weeklyMode?: boolean;
+  onWeeklyPickElement?: (el: StudioEl) => void;
+  onCommitTextElement?: (id: string, text: string) => void;
 }
 
 const X_TICKS = Array.from({ length: 30 }, (_, i) => i * 10);
@@ -188,6 +191,9 @@ export const StudioCanvas = memo(function StudioCanvas({
   onZoomChange,
   overflowMap,
   onOverflow,
+  weeklyMode = false,
+  onWeeklyPickElement,
+  onCommitTextElement,
 }: StudioCanvasProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -710,6 +716,30 @@ export const StudioCanvas = memo(function StudioCanvas({
     const hitId = hitEl?.dataset.elId ?? null;
     const target = hitId ? elsRef.current.find((x) => x.id === hitId) : null;
 
+    // Weekly Text Mode: shapes/positions are locked — clicking text edits inline, clicking data block jumps to its tab!
+    if (weeklyMode) {
+      if (!target) {
+        setEditingId(null);
+        onSelect([]);
+        return;
+      }
+      if (target.type === 'text') {
+        onSelect([target.id]);
+        setEditingId(target.id);
+        onWeeklyPickElement?.(target);
+        return;
+      }
+      if (target.type === 'data') {
+        setEditingId(null);
+        onSelect([target.id]);
+        onWeeklyPickElement?.(target);
+        return;
+      }
+      setEditingId(null);
+      onSelect([]);
+      return;
+    }
+
     // Empty sheet or locked background -> ZERO-RENDER Marquee selection
     if (!target || target.locked) {
       setEditingId(null);
@@ -777,6 +807,7 @@ export const StudioCanvas = memo(function StudioCanvas({
   };
 
   const onSheetContextMenu = (e: React.MouseEvent) => {
+    if (weeklyMode) return;
     e.preventDefault();
     const hitEl = (e.target as HTMLElement).closest('[data-el-id]') as HTMLElement | null;
     const hitId = hitEl?.dataset.elId ?? null;
@@ -801,7 +832,7 @@ export const StudioCanvas = memo(function StudioCanvas({
       return;
     }
     const el = elsRef.current.find((x) => x.id === id);
-    if (!el || el.locked || el.hidden) {
+    if (!el || el.locked || el.hidden || (weeklyMode && el.type !== 'text' && el.type !== 'data')) {
       hb.style.display = 'none';
       return;
     }
@@ -814,10 +845,14 @@ export const StudioCanvas = memo(function StudioCanvas({
 
   const handleCommitInlineText = useCallback(
     (id: string, text: string) => {
+      if (onCommitTextElement) {
+        onCommitTextElement(id, text);
+        return;
+      }
       const next = elsRef.current.map((e) => (e.id === id ? { ...e, text } : e));
       onChangeElements(next, true, `inline-text:${id}`);
     },
-    [onChangeElements],
+    [onCommitTextElement, onChangeElements],
   );
 
   const selectedEls = useMemo(
@@ -951,12 +986,12 @@ export const StudioCanvas = memo(function StudioCanvas({
                 )}
 
                 {selectedEls.map((el) => {
-                  const showHandles = selectedEls.length === 1 && !el.locked && editingId !== el.id;
+                  const showHandles = !weeklyMode && selectedEls.length === 1 && !el.locked && editingId !== el.id;
                   return (
                     <div
                       key={`sel-${el.id}`}
                       data-sel-id={el.id}
-                      className={`sel-box${el.locked ? ' is-locked' : ''}`}
+                      className={`sel-box${el.locked || weeklyMode ? ' is-locked' : ''}`}
                       style={
                         {
                           transform: elTransformCss(el.x, el.y, el.rot),
@@ -986,7 +1021,7 @@ export const StudioCanvas = memo(function StudioCanvas({
                 })}
               </div>
 
-              {selBounds && !editingId && (
+              {!weeklyMode && selBounds && !editingId && (
                 <div
                   ref={floatingBarRef}
                   className="floating-toolbar"

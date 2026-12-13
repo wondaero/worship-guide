@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { UiIcon } from './icons';
 import { clearFitCache, ensureFontsForList, recordInteractionCost } from './perf';
 import {
+  addDays,
   cloneWithNewIds,
   createEl,
   flushPendingSave,
@@ -11,18 +12,56 @@ import {
   scheduleSaveDoc,
   SHEET_H,
   SHEET_W,
+  uid,
 } from './store';
 import { createInitialDoc, TEMPLATES } from './templates';
-import type { BulletinData, StudioDoc, StudioEl, StudioPage, UploadedAsset } from './types';
+import type {
+  BulletinData,
+  SavedTemplate,
+  StudioDoc,
+  StudioEl,
+  StudioPage,
+  UploadedAsset,
+  WeeklyIssue,
+} from './types';
 import { ContentDrawer } from './components/ContentDrawer';
 import { ElementNode } from './components/ElementNode';
 import { LeftStudioPanel, type LeftTab } from './components/LeftStudioPanel';
 import { MobilePreviewModal } from './components/MobilePreviewModal';
 import { RightInspector } from './components/RightInspector';
 import { StudioCanvas } from './components/StudioCanvas';
+import { WeeklyQuickEditor, type WeeklyTab } from './components/WeeklyQuickEditor';
+
+type StudioMode = 'design' | 'weekly';
+
+/** Keep active issue entry in doc.issues synchronized with top-level doc fields */
+function syncActiveIssue(doc: StudioDoc): StudioDoc {
+  const issues = doc.issues ?? [];
+  const activeId = doc.activeIssueId;
+  if (!activeId || !issues.length) return doc;
+  let found = false;
+  const nextIssues = issues.map((it) => {
+    if (it.id !== activeId) return it;
+    found = true;
+    return {
+      ...it,
+      date: doc.data.date,
+      issue: doc.data.issue,
+      title: doc.title,
+      templateId: doc.templateId,
+      palette: doc.palette,
+      pages: doc.pages,
+      data: doc.data,
+      updatedAt: doc.updatedAt,
+    };
+  });
+  return found ? { ...doc, issues: nextIssues } : doc;
+}
 
 export default function App() {
   const [doc, setDoc] = useState<StudioDoc>(() => loadDoc() ?? createInitialDoc('olive-classic'));
+  const [mode, setMode] = useState<StudioMode>('weekly');
+  const [weeklyTab, setWeeklyTab] = useState<WeeklyTab>('basic');
   const [pageIdx, setPageIdx] = useState(0);
   const [leftTab, setLeftTab] = useState<LeftTab>('templates');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -47,11 +86,14 @@ export default function App() {
   pageIdxRef.current = pageIdx;
   const selectedIdsRef = useRef(selectedIds);
   selectedIdsRef.current = selectedIds;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const page = doc.pages[pageIdx] ?? doc.pages[0];
+  const issues = doc.issues ?? [];
+  const activeIssueId = doc.activeIssueId ?? issues[0]?.id ?? '';
 
-  // Ensure fonts used on active doc load cleanly, and clear fit cache when web fonts finish loading
   useEffect(() => {
     const fonts = new Set<string>();
     for (const p of doc.pages) {
@@ -68,7 +110,6 @@ export default function App() {
     return () => document.fonts?.removeEventListener?.('loadingdone', onFontsLoaded);
   }, []);
 
-  // Flush any pending idle save on tab close / hide
   useEffect(() => {
     const flush = () => flushPendingSave();
     window.addEventListener('beforeunload', flush);
@@ -79,7 +120,6 @@ export default function App() {
     };
   }, []);
 
-  // Mount print sheets ONLY during print (cuts live DOM nodes & React work in half!)
   useEffect(() => {
     const onBeforePrint = () => flushSync(() => setIsPrinting(true));
     const onAfterPrint = () => setIsPrinting(false);
@@ -120,7 +160,7 @@ export default function App() {
     }
     lastCoalesceRef.current = { key: coalesceKey, time: now };
 
-    const stamped: StudioDoc = { ...next, updatedAt: now };
+    const stamped = syncActiveIssue({ ...next, updatedAt: now });
     setDoc(stamped);
     scheduleSaveDoc(stamped, setSaveErr);
     recordInteractionCost(performance.now() - t0);
@@ -160,6 +200,26 @@ export default function App() {
     [commitDoc, previewDoc],
   );
 
+  /** Two-way inline text commit: if element is bound to a BulletinData field, update BulletinData too */
+  const handleCommitTextElement = useCallback(
+    (id: string, text: string) => {
+      const cur = docRef.current;
+      const pIdx = pageIdxRef.current;
+      const target = cur.pages[pIdx]?.elements.find((e) => e.id === id);
+      if (!target) return;
+      const pages = cur.pages.map((p, idx) =>
+        idx === pIdx ? { ...p, elements: p.elements.map((e) => (e.id === id ? { ...e, text } : e)) } : p,
+      );
+      if (target.dataField) {
+        const nextData = { ...cur.data, [target.dataField]: text };
+        commitDoc({ ...cur, pages, data: nextData }, `inline-text:${id}`);
+      } else {
+        commitDoc({ ...cur, pages }, `inline-text:${id}`);
+      }
+    },
+    [commitDoc],
+  );
+
   const patchPage = useCallback(
     (patch: Partial<StudioPage>) => {
       const cur = docRef.current;
@@ -182,11 +242,21 @@ export default function App() {
       const ids = selectedIdsRef.current;
       if (ids.length !== 1) return;
       const id = ids[0];
-      const curPage = docRef.current.pages[pageIdxRef.current];
+      const cur = docRef.current;
+      const curPage = cur.pages[pageIdxRef.current];
+      const target = curPage.elements.find((e) => e.id === id);
       const nextEls = curPage.elements.map((e) => (e.id === id ? { ...e, ...patch } : e));
+      if (target?.dataField && patch.text !== undefined) {
+        const pages = cur.pages.map((p, idx) => (idx === pageIdxRef.current ? { ...p, elements: nextEls } : p));
+        commitDoc(
+          { ...cur, pages, data: { ...cur.data, [target.dataField]: patch.text } },
+          coalesceKey ? `${id}:${coalesceKey}` : '',
+        );
+        return;
+      }
       updateCurrentPageElements(nextEls, true, coalesceKey ? `${id}:${coalesceKey}` : '');
     },
-    [updateCurrentPageElements],
+    [commitDoc, updateCurrentPageElements],
   );
 
   const patchElementById = useCallback(
@@ -401,6 +471,7 @@ export default function App() {
     updateCurrentPageElements(next, true);
   }, [updateCurrentPageElements]);
 
+  /* ---------- Season Templates (Built-in + Custom Saved) ---------- */
   const applyTemplate = useCallback(
     (templateId: string) => {
       const tpl = TEMPLATES.find((t) => t.id === templateId);
@@ -414,17 +485,191 @@ export default function App() {
       });
       setSelectedIds([]);
       setOverflowMap({});
-      notify(`"${tpl.name}" 템플릿을 적용했습니다.`);
+      notify(`"${tpl.name}" 시즌 템플릿을 적용했습니다. (글자 데이터 유지)`);
+    },
+    [commitDoc, notify],
+  );
+
+  const saveCustomTemplate = useCallback(
+    (name: string, season: string) => {
+      const cur = docRef.current;
+      const saved: SavedTemplate = {
+        id: `custom-${uid()}`,
+        name,
+        season,
+        palette: [...cur.palette],
+        pages: structuredClone(cur.pages),
+        createdAt: Date.now(),
+      };
+      commitDoc({
+        ...cur,
+        templateId: saved.id,
+        customTemplates: [saved, ...(cur.customTemplates ?? [])],
+      });
+      notify(`"${name}" 시즌 템플릿을 저장했습니다.`);
+    },
+    [commitDoc, notify],
+  );
+
+  const applyCustomTemplate = useCallback(
+    (id: string) => {
+      const cur = docRef.current;
+      const tpl = (cur.customTemplates ?? []).find((t) => t.id === id);
+      if (!tpl) return;
+      commitDoc({
+        ...cur,
+        templateId: tpl.id,
+        palette: [...tpl.palette],
+        pages: structuredClone(tpl.pages),
+      });
+      setSelectedIds([]);
+      setOverflowMap({});
+      notify(`내 템플릿 "${tpl.name}"을 적용했습니다. (글자 데이터 유지)`);
+    },
+    [commitDoc, notify],
+  );
+
+  const deleteCustomTemplate = useCallback(
+    (id: string) => {
+      const cur = docRef.current;
+      commitDoc({
+        ...cur,
+        customTemplates: (cur.customTemplates ?? []).filter((t) => t.id !== id),
+      });
+      notify('저장된 템플릿을 삭제했습니다.');
+    },
+    [commitDoc, notify],
+  );
+
+  /* ---------- Weekly Issue Archive (Next Week Clone / Switch / Delete) ---------- */
+  const createNextWeekIssue = useCallback(() => {
+    const cur = syncActiveIssue(docRef.current);
+    const nextDate = addDays(cur.data.date, 7);
+    let nextIssueNo = cur.data.issue;
+    const m = cur.data.issue.match(/^(\d{4})-(\d+)$/);
+    if (m) {
+      nextIssueNo = `${m[1]}-${String(Number(m[2]) + 1).padStart(2, '0')}`;
+    }
+    const nextData: BulletinData = {
+      ...structuredClone(cur.data),
+      date: nextDate,
+      issue: nextIssueNo,
+    };
+    const newId = `issue-${uid()}`;
+    const newTitle = `${nextDate} 주일예배 주보`;
+    const newPages = structuredClone(cur.pages);
+    const newEntry: WeeklyIssue = {
+      id: newId,
+      date: nextDate,
+      issue: nextIssueNo,
+      title: newTitle,
+      templateId: cur.templateId,
+      palette: [...cur.palette],
+      pages: newPages,
+      data: nextData,
+      updatedAt: Date.now(),
+    };
+    commitDoc({
+      ...cur,
+      title: newTitle,
+      activeIssueId: newId,
+      pages: newPages,
+      data: nextData,
+      issues: [newEntry, ...(cur.issues ?? [])],
+    });
+    setSelectedIds([]);
+    notify(`${nextDate} (${nextIssueNo}) 다음 주 주보를 생성했습니다.`);
+  }, [commitDoc, notify]);
+
+  const selectIssue = useCallback(
+    (id: string) => {
+      const cur = syncActiveIssue(docRef.current);
+      const target = (cur.issues ?? []).find((it) => it.id === id);
+      if (!target) return;
+      const next: StudioDoc = {
+        ...cur,
+        activeIssueId: target.id,
+        title: target.title,
+        templateId: target.templateId,
+        palette: [...target.palette],
+        pages: structuredClone(target.pages),
+        data: structuredClone(target.data),
+        updatedAt: Date.now(),
+      };
+      setDoc(next);
+      scheduleSaveDoc(next, setSaveErr);
+      setSelectedIds([]);
+      setOverflowMap({});
+      notify(`${target.date} 주보로 전환했습니다.`);
+    },
+    [notify],
+  );
+
+  const deleteIssue = useCallback(
+    (id: string) => {
+      const cur = docRef.current;
+      const remaining = (cur.issues ?? []).filter((it) => it.id !== id);
+      if (!remaining.length) return;
+      const fallback = remaining[0];
+      commitDoc({
+        ...cur,
+        issues: remaining,
+        activeIssueId: fallback.id,
+        title: fallback.title,
+        templateId: fallback.templateId,
+        palette: [...fallback.palette],
+        pages: structuredClone(fallback.pages),
+        data: structuredClone(fallback.data),
+      });
+      setSelectedIds([]);
+      notify('선택한 주차 주보를 삭제했습니다.');
     },
     [commitDoc, notify],
   );
 
   const updateBulletinData = useCallback(
     (nextData: BulletinData) => {
-      commitDoc({ ...docRef.current, data: nextData }, 'bulletin-data');
+      const cur = docRef.current;
+      const nextTitle =
+        nextData.date !== cur.data.date ? `${nextData.date} 주일예배 주보` : cur.title;
+      commitDoc({ ...cur, title: nextTitle, data: nextData }, 'bulletin-data');
     },
     [commitDoc],
   );
+
+  const handleWeeklyPickElement = useCallback((el: StudioEl) => {
+    if (el.type === 'text') {
+      if (el.dataField) setWeeklyTab('basic');
+      return;
+    }
+    if (el.type === 'data') {
+      switch (el.dataKind) {
+        case 'services':
+          setWeeklyTab('order');
+          break;
+        case 'sermon-card':
+        case 'cover-meta':
+          setWeeklyTab('basic');
+          break;
+        case 'news':
+          setWeeklyTab('news');
+          break;
+        case 'serve-next':
+        case 'cleaning':
+          setWeeklyTab('serve');
+          break;
+        case 'essay':
+          setWeeklyTab('essay');
+          break;
+        case 'worship-times':
+        case 'accounts':
+        case 'church-info':
+        case 'vision':
+          setWeeklyTab('church');
+          break;
+      }
+    }
+  }, []);
 
   const addUploadAsset = useCallback(
     (asset: UploadedAsset) => {
@@ -474,12 +719,18 @@ export default function App() {
     requestAnimationFrame(() => recordInteractionCost(performance.now() - t0));
   }, []);
 
+  const switchMode = useCallback((nextMode: StudioMode) => {
+    setMode(nextMode);
+    setSelectedIds([]);
+  }, []);
+
   const exportProjectJson = () => {
-    const blob = new Blob([JSON.stringify(docRef.current, null, 2)], { type: 'application/json' });
+    const synced = syncActiveIssue(docRef.current);
+    const blob = new Blob([JSON.stringify(synced, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${docRef.current.data.date || 'bulletin'}-studio.json`;
+    a.download = `${synced.data.date || 'bulletin'}-studio.json`;
     a.click();
     URL.revokeObjectURL(url);
     notify('프로젝트 JSON 파일을 저장했습니다.');
@@ -506,7 +757,7 @@ export default function App() {
     setOverflowMap((prev) => (prev[id] === over ? prev : { ...prev, [id]: over }));
   }, []);
 
-  // Global keyboard shortcuts
+  // Global keyboard shortcuts (design shortcuts guarded when in weekly lock mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -526,6 +777,30 @@ export default function App() {
         redo();
         return;
       }
+      if (mod && (key === '=' || key === '+')) {
+        e.preventDefault();
+        setZoom((z) => Math.min(3.5, (z ?? 0.75) * 1.2));
+        return;
+      }
+      if (mod && key === '-') {
+        e.preventDefault();
+        setZoom((z) => Math.max(0.25, (z ?? 0.75) / 1.2));
+        return;
+      }
+      if (mod && key === '0') {
+        e.preventDefault();
+        setZoom(null);
+        return;
+      }
+      if (e.key === 'Escape') {
+        setSelectedIds([]);
+        setShowContentDrawer(false);
+        setShowMobilePreview(false);
+        return;
+      }
+
+      if (modeRef.current === 'weekly') return;
+
       if (mod && key === 'd') {
         e.preventDefault();
         duplicateSelected();
@@ -552,27 +827,6 @@ export default function App() {
         e.preventDefault();
         if (e.shiftKey) ungroupSelected();
         else groupSelected();
-        return;
-      }
-      if (mod && (key === '=' || key === '+')) {
-        e.preventDefault();
-        setZoom((z) => Math.min(3.5, (z ?? 0.75) * 1.2));
-        return;
-      }
-      if (mod && key === '-') {
-        e.preventDefault();
-        setZoom((z) => Math.max(0.25, (z ?? 0.75) / 1.2));
-        return;
-      }
-      if (mod && key === '0') {
-        e.preventDefault();
-        setZoom(null);
-        return;
-      }
-      if (e.key === 'Escape') {
-        setSelectedIds([]);
-        setShowContentDrawer(false);
-        setShowMobilePreview(false);
         return;
       }
       const ids = selectedIdsRef.current;
@@ -615,6 +869,8 @@ export default function App() {
     updateCurrentPageElements,
   ]);
 
+  const isWeekly = mode === 'weekly';
+
   return (
     <>
       <div className="studio-app no-print">
@@ -625,12 +881,29 @@ export default function App() {
               <h1>주보 스튜디오</h1>
             </div>
             <div className="tb-sep" />
-            <input
-              className="tb-title-input"
-              value={doc.title}
-              onChange={(e) => patchDoc({ title: e.target.value })}
-              aria-label="문서 제목"
-            />
+
+            {/* Primary 2-Mode Switch: Weekly Text Mode vs Season Design Mode */}
+            <div className="mode-switch" role="tablist" aria-label="작업 모드">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isWeekly}
+                className={isWeekly ? 'active' : ''}
+                onClick={() => switchMode('weekly')}
+              >
+                글자만 수정
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={!isWeekly}
+                className={!isWeekly ? 'active' : ''}
+                onClick={() => switchMode('design')}
+              >
+                시즌 디자인 편집
+              </button>
+            </div>
+
             <div className="tb-undo">
               <button type="button" onClick={undo} disabled={!pastRef.current.length} title="실행 취소 (Ctrl+Z)">
                 <UiIcon.Undo />
@@ -656,20 +929,24 @@ export default function App() {
             >
               인쇄 안전선
             </button>
-            <button
-              type="button"
-              className={`tb-toggle${showGrid ? ' active' : ''}`}
-              onClick={() => setShowGrid((v) => !v)}
-            >
-              5mm 격자
-            </button>
+            {!isWeekly && (
+              <button
+                type="button"
+                className={`tb-toggle${showGrid ? ' active' : ''}`}
+                onClick={() => setShowGrid((v) => !v)}
+              >
+                5mm 격자
+              </button>
+            )}
           </div>
 
           <div className="tb-right">
-            <button type="button" className="tb-btn soft" onClick={handleOpenContentDrawer}>
-              <UiIcon.EditDoc />
-              <span>주보 내용 입력</span>
-            </button>
+            {!isWeekly && (
+              <button type="button" className="tb-btn soft" onClick={handleOpenContentDrawer}>
+                <UiIcon.EditDoc />
+                <span>주보 내용</span>
+              </button>
+            )}
             <button type="button" className="tb-btn" onClick={() => setShowMobilePreview(true)}>
               <UiIcon.Phone />
               <span>모바일</span>
@@ -706,24 +983,42 @@ export default function App() {
 
         {saveErr && <div className="global-warn">{saveErr}</div>}
 
-        <div className="studio-main">
-          <LeftStudioPanel
-            tab={leftTab}
-            onTabChange={setLeftTab}
-            doc={doc}
-            page={page}
-            selectedIds={selectedIds}
-            overflowMap={overflowMap}
-            onApplyTemplate={applyTemplate}
-            onAddElement={addElement}
-            onUploadAsset={addUploadAsset}
-            onRemoveAsset={removeUploadAsset}
-            onSetPageBgImage={handleSetPageBgImage}
-            onSelect={setSelectedIds}
-            onPatchElement={patchElementById}
-            onReorderLayer={reorderLayerById}
-            onOpenContentDrawer={handleOpenContentDrawer}
-          />
+        <div className={`studio-main${isWeekly ? ' mode-weekly' : ''}`}>
+          {isWeekly ? (
+            <WeeklyQuickEditor
+              data={doc.data}
+              activeTab={weeklyTab}
+              onTabChange={setWeeklyTab}
+              onChangeData={updateBulletinData}
+              issues={issues}
+              activeIssueId={activeIssueId}
+              onSelectIssue={selectIssue}
+              onCreateNextWeek={createNextWeekIssue}
+              onDeleteIssue={deleteIssue}
+              onSwitchToDesign={() => switchMode('design')}
+            />
+          ) : (
+            <LeftStudioPanel
+              tab={leftTab}
+              onTabChange={setLeftTab}
+              doc={doc}
+              page={page}
+              selectedIds={selectedIds}
+              overflowMap={overflowMap}
+              onApplyTemplate={applyTemplate}
+              onSaveCustomTemplate={saveCustomTemplate}
+              onApplyCustomTemplate={applyCustomTemplate}
+              onDeleteCustomTemplate={deleteCustomTemplate}
+              onAddElement={addElement}
+              onUploadAsset={addUploadAsset}
+              onRemoveAsset={removeUploadAsset}
+              onSetPageBgImage={handleSetPageBgImage}
+              onSelect={setSelectedIds}
+              onPatchElement={patchElementById}
+              onReorderLayer={reorderLayerById}
+              onOpenContentDrawer={handleOpenContentDrawer}
+            />
+          )}
 
           <StudioCanvas
             doc={doc}
@@ -743,29 +1038,34 @@ export default function App() {
             onSwitchPage={handleSwitchPage}
             showFolds={showFolds}
             showSafe={showSafe}
-            showGrid={showGrid}
+            showGrid={!isWeekly && showGrid}
             zoom={zoom}
             onZoomChange={setZoom}
             overflowMap={overflowMap}
             onOverflow={onOverflow}
+            weeklyMode={isWeekly}
+            onWeeklyPickElement={handleWeeklyPickElement}
+            onCommitTextElement={handleCommitTextElement}
           />
 
-          <RightInspector
-            doc={doc}
-            page={page}
-            selectedEls={selectedEls}
-            onPatchEl={patchSelectedEl}
-            onPatchPage={patchPage}
-            onPatchDoc={patchDoc}
-            onAlign={alignSelected}
-            onDistribute={distributeSelected}
-            onGroup={groupSelected}
-            onUngroup={ungroupSelected}
-            onDuplicate={duplicateSelected}
-            onDelete={deleteSelected}
-            onOrder={reorderSelected}
-            onOpenContentDrawer={handleOpenContentDrawer}
-          />
+          {!isWeekly && (
+            <RightInspector
+              doc={doc}
+              page={page}
+              selectedEls={selectedEls}
+              onPatchEl={patchSelectedEl}
+              onPatchPage={patchPage}
+              onPatchDoc={patchDoc}
+              onAlign={alignSelected}
+              onDistribute={distributeSelected}
+              onGroup={groupSelected}
+              onUngroup={ungroupSelected}
+              onDuplicate={() => duplicateSelected()}
+              onDelete={deleteSelected}
+              onOrder={reorderSelected}
+              onOpenContentDrawer={handleOpenContentDrawer}
+            />
+          )}
         </div>
 
         {showContentDrawer && (
@@ -783,7 +1083,6 @@ export default function App() {
         {toast && <div className="studio-toast">{toast}</div>}
       </div>
 
-      {/* Print-only exact A4 sheets: mounted ONLY while printing so runtime DOM stays minimal */}
       {isPrinting && (
         <div className="print-only-sheets">
           {doc.pages.map((p, idx) => (
