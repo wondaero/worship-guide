@@ -1,0 +1,267 @@
+import { memo, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { ChurchIcon } from '../icons';
+import { PX_MM } from '../store';
+import { fontCss, type BulletinData, type StudioEl } from '../types';
+import { DataBlockView, QrCodeImg } from './DataRenderer';
+
+const VALIGN: Record<StudioEl['valign'], string> = {
+  top: 'flex-start',
+  middle: 'center',
+  bottom: 'flex-end',
+};
+
+interface Props {
+  el: StudioEl;
+  data: BulletinData;
+  isEditing?: boolean;
+  onCommitText?: (id: string, text: string) => void;
+  onStopEdit?: () => void;
+  onOverflow?: (id: string, over: boolean) => void;
+  interactive?: boolean;
+}
+
+export const ElementNode = memo(function ElementNode({
+  el,
+  data,
+  isEditing = false,
+  onCommitText,
+  onStopEdit,
+  onOverflow,
+  interactive = true,
+}: Props) {
+  const boxRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (isEditing && textareaRef.current) {
+      textareaRef.current.focus();
+      textareaRef.current.select();
+    }
+  }, [isEditing]);
+
+  // Auto-fit font size for overflowing text/data blocks without layout thrashing during drags
+  useLayoutEffect(() => {
+    if (el.type !== 'text' && el.type !== 'data') return;
+    if (isEditing) return;
+    const box = boxRef.current;
+    const inner = innerRef.current;
+    if (!box || !inner) return;
+
+    let size = el.fontSize;
+    inner.style.fontSize = `${size}pt`;
+
+    const isOver = () => box.scrollHeight > box.clientHeight + 1.5 || box.scrollWidth > box.clientWidth + 1.5;
+
+    if (el.autoFit) {
+      let guard = 0;
+      while (isOver() && size > 5 && guard++ < 60) {
+        size = Math.round((size - 0.3) * 10) / 10;
+        inner.style.fontSize = `${size}pt`;
+      }
+    }
+    onOverflow?.(el.id, isOver());
+  }, [
+    el.id,
+    el.type,
+    el.w,
+    el.h,
+    el.fontSize,
+    el.font,
+    el.lineHeight,
+    el.letterSpacing,
+    el.padX,
+    el.padY,
+    el.text,
+    el.dataKind,
+    el.autoFit,
+    data,
+    isEditing,
+    onOverflow,
+  ]);
+
+  if (el.hidden) return null;
+
+  const wrapperStyle: CSSProperties = {
+    position: 'absolute',
+    left: `${el.x}mm`,
+    top: `${el.y}mm`,
+    width: `${el.w}mm`,
+    height: `${el.h}mm`,
+    transform: el.rot ? `rotate(${el.rot}deg)` : undefined,
+    transformOrigin: 'center center',
+    opacity: el.opacity,
+    pointerEvents: interactive ? 'auto' : 'none',
+  };
+
+  const borderCss =
+    el.strokeWidth > 0 ? `${el.strokeWidth}mm ${el.strokeStyle || 'solid'} ${el.stroke}` : undefined;
+
+  const boxVisual: CSSProperties = {
+    background: el.fill === 'transparent' ? 'transparent' : el.fill,
+    border: borderCss,
+    borderRadius: el.type === 'ellipse' ? '50%' : el.radius ? `${el.radius}mm` : undefined,
+    boxShadow: el.shadow ? '0 2mm 6mm rgba(15, 23, 42, 0.14)' : undefined,
+  };
+
+  let content: JSX.Element | null = null;
+
+  switch (el.type) {
+    case 'rect':
+    case 'ellipse':
+      content = <div className="st-shape" style={boxVisual} />;
+      break;
+
+    case 'line':
+      content = (
+        <div className="st-line-wrap">
+          <div
+            className="st-line"
+            style={{
+              borderTop: `${Math.max(0.2, el.strokeWidth || 0.4)}mm ${el.strokeStyle || 'solid'} ${el.stroke}`,
+            }}
+          />
+        </div>
+      );
+      break;
+
+    case 'icon':
+      content = (
+        <div className="st-icon-wrap" style={{ ...boxVisual, padding: `${el.padY}mm ${el.padX}mm` }}>
+          <ChurchIcon id={el.iconId || 'cross-thin'} color={el.color} />
+        </div>
+      );
+      break;
+
+    case 'image':
+      content = (
+        <div className="st-img-wrap" style={boxVisual}>
+          {el.src ? (
+            <img
+              src={el.src}
+              alt={el.name}
+              draggable={false}
+              style={{ objectFit: el.imageFit || 'cover' }}
+            />
+          ) : (
+            <div className="st-img-empty">이미지</div>
+          )}
+        </div>
+      );
+      break;
+
+    case 'qr': {
+      const targetUrl = el.qrUrl?.trim() || data.publicUrl || 'https://example.org/bulletin';
+      content = (
+        <div className="st-qr-wrap" style={boxVisual}>
+          <div className="st-qr-box">
+            <QrCodeImg url={targetUrl} sizePx={el.w * PX_MM} dark={el.color} />
+          </div>
+          {el.qrLabel && (
+            <span
+              className="st-qr-label"
+              style={{
+                background: el.accentColor || '#6f7548',
+                fontSize: `${el.fontSize || 7}pt`,
+              }}
+            >
+              {el.qrLabel}
+            </span>
+          )}
+        </div>
+      );
+      break;
+    }
+
+    case 'text': {
+      const textCss: CSSProperties = {
+        fontFamily: fontCss(el.font),
+        fontSize: `${el.fontSize}pt`,
+        fontWeight: el.fontWeight,
+        fontStyle: el.italic ? 'italic' : 'normal',
+        textDecoration: el.underline ? 'underline' : 'none',
+        color: el.color,
+        textAlign: el.align,
+        lineHeight: el.lineHeight,
+        letterSpacing: `${el.letterSpacing}em`,
+      };
+      content = (
+        <div
+          ref={boxRef}
+          className="st-text-box"
+          style={{
+            ...boxVisual,
+            padding: `${el.padY}mm ${el.padX}mm`,
+            justifyContent: VALIGN[el.valign],
+          }}
+        >
+          {isEditing ? (
+            <textarea
+              ref={textareaRef}
+              className="st-inline-editor"
+              style={textCss}
+              value={el.text}
+              onPointerDown={(e) => e.stopPropagation()}
+              onChange={(e) => onCommitText?.(el.id, e.target.value)}
+              onBlur={() => onStopEdit?.()}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  onStopEdit?.();
+                }
+              }}
+            />
+          ) : (
+            <div ref={innerRef} className="st-text-inner" style={textCss}>
+              {el.text || ' '}
+            </div>
+          )}
+        </div>
+      );
+      break;
+    }
+
+    case 'data':
+      content = (
+        <div
+          ref={boxRef}
+          className="st-data-box"
+          style={{
+            ...boxVisual,
+            padding: `${el.padY}mm ${el.padX}mm`,
+          }}
+        >
+          <div ref={innerRef} className="st-data-inner" style={{ fontSize: `${el.fontSize}pt` }}>
+            <DataBlockView el={el} data={data} />
+          </div>
+        </div>
+      );
+      break;
+
+    case 'group':
+      content = (
+        <div className="st-group">
+          {(el.children ?? []).map((child) => (
+            <ElementNode
+              key={child.id}
+              el={child}
+              data={data}
+              interactive={false}
+              onOverflow={onOverflow}
+            />
+          ))}
+        </div>
+      );
+      break;
+  }
+
+  return (
+    <div
+      className={`st-el st-el-${el.type}${el.locked ? ' is-locked' : ''}`}
+      style={wrapperStyle}
+      data-el-id={interactive ? el.id : undefined}
+    >
+      {content}
+    </div>
+  );
+});
