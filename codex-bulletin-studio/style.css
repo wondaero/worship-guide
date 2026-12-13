@@ -89,3 +89,10 @@ header,main,dialog{display:none!important}
 #props .pin{color:#8a8b96;padding:2px 6px;margin:6px 0 0 auto}
 #props .pin.active{color:var(--purple)}
 #props .weekly-entry textarea{margin-top:3px}
+#paper,.sheet{background-size:100% 100%!important}
+.item.candle{background:#5b3f7f!important;border:1px solid #d9b25f;border-radius:20px!important;line-height:36px}
+.item.candle:before{content:"";position:absolute;left:17px;top:9px;width:6px;height:9px;background:#ffd36b;border-radius:90% 10% 70% 40%;transform:rotate(-24deg)}
+.item.candle:after{content:"";position:absolute;left:18px;top:20px;width:4px;height:9px;background:#e9dcf3}
+.item.stars{border:1px solid #b9a3cf;border-radius:10px!important}
+.item.stars:before{content:"★";position:absolute;left:9px;top:4px;color:#d9b25f}
+#shelf .row{margin-bottom:9px}

@@ -58,7 +58,7 @@ function sample(){
 }
 const key='codex-bulletin-studio.v1'
 let weekly=false,pinsOnly=false
-let doc=sample(), page=0, selected=doc.pages[0].items.length-4, zoom=1, manual=null
+let doc=churchLayout(), page=0, selected=doc.pages[0].items.length-4, zoom=1, manual=null
 try{const data=localStorage.getItem(key); if(data){doc=JSON.parse(data);selected=-1}}catch{}
 const current=()=>doc.pages[page], list=()=>current().items, item=()=>list()[selected]
 const past=[],future=[]
@@ -102,9 +102,10 @@ function style(node,o){
 function paint(sheet,p,edit=false){
  sheet.replaceChildren()
  sheet.style.background=p.bg
+ if(p.art)sheet.style.backgroundImage="url("+p.art+")"
  p.items.forEach((o,i)=>{
   const n=document.createElement('div')
-  n.className='item'
+  n.className='item'+(o.skin?' '+o.skin:'')
   style(n,o)
   if(o.type==='text')n.textContent=o.text
   if(o.type==='image'){const img=new Image();img.src=o.src;n.append(img)}
@@ -135,7 +136,7 @@ function paint(sheet,p,edit=false){
   }
   sheet.append(n)
  })
- if(edit&&$('fold').checked)for(const x of [396,792]){
+ if(edit&&$('fold').checked)for(const x of (p.folds??[396,792])){
   const g=document.createElement('div');g.className='guide';g.style.left=x+'px';sheet.append(g)
  }
  if(edit)mark()
@@ -324,6 +325,7 @@ function properties(){
  })
 }
 function render(){
+ $('themes').hidden=!!doc.churchLayout
  for(const b of document.querySelectorAll('[data-theme]')){
   b.classList.toggle('active',Number(b.dataset.theme)===(doc.theme??0))
  }
@@ -453,6 +455,12 @@ async function startIssue(source,weeklyMode){
   $('notice').textContent='저장 공간 또는 브라우저 권한을 확인하세요. 기존 주보는 그대로 유지됩니다.'
  }finally{switching=false}
 }
+function startTemplate(next){
+ $('nextName').value=next.name
+ startIssue(next,false)
+}
+$('churchNew').onclick=()=>startTemplate(churchLayout())
+$('classicNew').onclick=()=>startTemplate(sample())
 $('fork').onclick=()=>startIssue(doc,true)
 $('blank').onclick=()=>startIssue({name:'새 주보',pages:[0,1].map(()=>({bg:'#ffffff',items:[]}))},false)
 $('library').onclick=async()=>{
@@ -498,11 +506,13 @@ function weeklyFields(){
  filter.onclick=()=>{pinsOnly=!pinsOnly;weeklyFields()}
  panel.append(filter)
  if(pinsOnly&&!pinned.length)panel.append('이 면에 표시한 문구가 없습니다.')
- fields.sort((a,b)=>Math.floor(a.o.x/396)-Math.floor(b.o.x/396)||a.o.y-b.o.y)
+ const [first,second]=current().folds??[396,792]
+ const columnOf=o=>o.x<first?0:o.x<second?1:2
+ fields.sort((a,b)=>columnOf(a.o)-columnOf(b.o)||a.o.y-b.o.y)
  let col=-1
  for(const {o,i} of fields){
   if(pinsOnly&&!o.pinned)continue
-  const c=Math.floor(o.x/396)
+  const c=columnOf(o)
   if(c!==col){
    col=c
    const title=document.createElement('h3')
