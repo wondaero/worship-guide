@@ -28,16 +28,22 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: antigravity/package-lock.json
+          cache-dependency-path: |
+            antigravity/package-lock.json
+            claude-studio/package-lock.json
       - name: Build Antigravity Studio
         working-directory: antigravity
         run: npm ci && npm run build
+      - name: Build Claude Studio
+        working-directory: claude-studio
+        run: npm ci && npm run build
       - name: Collect site files
         run: |
-          mkdir -p _site/antigravity
+          mkdir -p _site/antigravity _site/claude-studio
           cp -r index.html assets .nojekyll _site/
           cp -r antigravity/dist/. _site/antigravity/
           cp -r codex-bulletin-studio _site/
+          cp -r claude-studio/dist/. _site/claude-studio/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
