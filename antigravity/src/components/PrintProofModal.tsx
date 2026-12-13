@@ -21,9 +21,11 @@ export function PrintProofModal({ doc, onPatchDoc, onPrintNow, onClose }: PrintP
     const el = wrapRef.current;
     if (!el) return;
     const calc = () => {
-      const availW = (el.clientWidth - 28) / Math.min(2, doc.pages.length);
-      const availH = el.clientHeight - 44;
-      setScale(Math.max(0.2, Math.min(0.75, availW / (SHEET_W * PX_MM), availH / (SHEET_H * PX_MM))));
+      if (el.clientWidth < 60) return;
+      const stacked = el.clientWidth < 760;
+      const availW = stacked ? el.clientWidth - 24 : (el.clientWidth - 28) / Math.min(2, doc.pages.length);
+      const availH = stacked ? Math.max(240, el.clientHeight * 0.65) : el.clientHeight - 44;
+      setScale(Math.max(0.18, Math.min(0.75, availW / (SHEET_W * PX_MM), availH / (SHEET_H * PX_MM))));
     };
     calc();
     const ro = new ResizeObserver(calc);

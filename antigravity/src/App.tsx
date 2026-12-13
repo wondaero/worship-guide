@@ -43,6 +43,7 @@ import { StudioCanvas } from './components/StudioCanvas';
 import { WeeklyQuickEditor, type WeeklyTab } from './components/WeeklyQuickEditor';
 
 type StudioMode = 'design' | 'weekly';
+type MobilePane = 'panel' | 'canvas' | 'inspector';
 
 type PendingTemplateConfirm =
   | { kind: 'builtin'; id: string; name: string }
@@ -71,6 +72,8 @@ function syncDocData(doc: StudioDoc, nextData: BulletinData): StudioDoc {
 export default function App() {
   const [doc, setDoc] = useState<StudioDoc>(() => loadDoc() ?? createInitialDoc('olive-classic'));
   const [mode, setMode] = useState<StudioMode>('weekly');
+  const [mobilePane, setMobilePane] = useState<MobilePane>('panel');
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [weeklyTab, setWeeklyTab] = useState<WeeklyTab>('basic');
   const [pageIdx, setPageIdx] = useState(0);
   const [leftTab, setLeftTab] = useState<LeftTab>('templates');
@@ -318,6 +321,7 @@ export default function App() {
       };
       updateCurrentPageElements([...curPage.elements, placed], true);
       setSelectedIds([placed.id]);
+      setMobilePane('canvas');
     },
     [updateCurrentPageElements],
   );
@@ -681,6 +685,7 @@ export default function App() {
   );
 
   const handleWeeklyPickElement = useCallback((el: StudioEl) => {
+    setMobilePane('panel');
     if (el.type === 'text') {
       if (el.dataField) setWeeklyTab('basic');
       return;
@@ -765,6 +770,8 @@ export default function App() {
   const switchMode = useCallback((nextMode: StudioMode) => {
     setMode(nextMode);
     setSelectedIds([]);
+    setShowMobileMenu(false);
+    setMobilePane(nextMode === 'weekly' ? 'panel' : 'canvas');
   }, []);
 
   const exportProjectJson = () => {
@@ -918,6 +925,14 @@ export default function App() {
   ]);
 
   const isWeekly = mode === 'weekly';
+  const pageOverCount = useMemo(
+    () => page.elements.filter((e) => !e.hidden && fitMap[e.id]?.over).length,
+    [page.elements, fitMap],
+  );
+  const pageShrunkCount = useMemo(
+    () => page.elements.filter((e) => !e.hidden && !fitMap[e.id]?.over && (fitMap[e.id]?.scale ?? 1) < 0.985).length,
+    [page.elements, fitMap],
+  );
 
   return (
     <>
@@ -938,7 +953,8 @@ export default function App() {
                 className={isWeekly ? 'active' : ''}
                 onClick={() => switchMode('weekly')}
               >
-                글자만 수정
+                <span className="mode-lbl-full">글자만 수정</span>
+                <span className="mode-lbl-short">글자</span>
               </button>
               <button
                 type="button"
@@ -947,7 +963,8 @@ export default function App() {
                 className={!isWeekly ? 'active' : ''}
                 onClick={() => switchMode('design')}
               >
-                시즌 디자인 편집
+                <span className="mode-lbl-full">시즌 디자인 편집</span>
+                <span className="mode-lbl-short">디자인</span>
               </button>
             </div>
 
@@ -1021,11 +1038,11 @@ export default function App() {
           </div>
 
           <div className="tb-right">
-            <span className="storage-pill" title="IndexedDB 이미지 분리 저장 + 자동 디바운스 저장 용량">
+            <span className="storage-pill tb-desktop-only" title="IndexedDB 이미지 분리 저장 + 자동 디바운스 저장 용량">
               저장 {storageLabel}
             </span>
             {!isWeekly && (
-              <button type="button" className="tb-btn soft" onClick={handleOpenContentDrawer}>
+              <button type="button" className="tb-btn soft tb-desktop-only" onClick={handleOpenContentDrawer}>
                 <UiIcon.EditDoc />
                 <span>주보 내용</span>
               </button>
@@ -1034,13 +1051,13 @@ export default function App() {
               <UiIcon.Phone />
               <span>모바일</span>
             </button>
-            <button type="button" className="tb-btn" onClick={exportProjectJson} title="JSON 파일로 백업">
+            <button type="button" className="tb-btn tb-desktop-only" onClick={exportProjectJson} title="JSON 파일로 백업">
               <UiIcon.Download />
               <span>저장</span>
             </button>
             <button
               type="button"
-              className="tb-btn"
+              className="tb-btn tb-desktop-only"
               onClick={() => importInputRef.current?.click()}
               title="JSON 파일 불러오기"
             >
@@ -1059,14 +1076,24 @@ export default function App() {
             />
             <button type="button" className="tb-btn primary" onClick={() => setShowPrintProof(true)}>
               <UiIcon.Print />
-              <span>A4 인쇄</span>
+              <span className="mode-lbl-full">A4 인쇄</span>
+              <span className="mode-lbl-short">인쇄</span>
+            </button>
+            <button
+              type="button"
+              className={`tb-btn tb-mobile-more${showMobileMenu ? ' active' : ''}`}
+              onClick={() => setShowMobileMenu((v) => !v)}
+              aria-label="더보기 메뉴"
+              aria-expanded={showMobileMenu}
+            >
+              ⋯
             </button>
           </div>
         </header>
 
         {saveErr && <div className="global-warn">{saveErr}</div>}
 
-        <div className={`studio-main${isWeekly ? ' mode-weekly' : ''}`}>
+        <div className={`studio-main${isWeekly ? ' mode-weekly' : ''}`} data-mobile-pane={mobilePane}>
           {isWeekly ? (
             <WeeklyQuickEditor
               data={doc.data}
@@ -1159,6 +1186,210 @@ export default function App() {
             />
           )}
         </div>
+
+        {/* Mobile Bottom Navigation Bar (<= 900px) */}
+        <nav className="mobile-bottom-nav" aria-label="모바일 화면 전환">
+          {isWeekly ? (
+            <>
+              <button
+                type="button"
+                className={mobilePane === 'panel' ? 'active' : ''}
+                onClick={() => setMobilePane('panel')}
+              >
+                <UiIcon.EditDoc />
+                <span>글자 수정</span>
+              </button>
+              <button
+                type="button"
+                className={mobilePane === 'canvas' ? 'active' : ''}
+                onClick={() => setMobilePane('canvas')}
+              >
+                <UiIcon.Layers />
+                <span>주보 미리보기</span>
+                {pageOverCount > 0 ? (
+                  <em className="mb-badge over">{pageOverCount}</em>
+                ) : pageShrunkCount > 0 ? (
+                  <em className="mb-badge shrunk">{pageShrunkCount}</em>
+                ) : null}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={mobilePane === 'panel' ? 'active' : ''}
+                onClick={() => setMobilePane('panel')}
+              >
+                <UiIcon.Template />
+                <span>추가·템플릿</span>
+              </button>
+              <button
+                type="button"
+                className={mobilePane === 'canvas' ? 'active' : ''}
+                onClick={() => setMobilePane('canvas')}
+              >
+                <UiIcon.Layers />
+                <span>캔버스</span>
+                {pageOverCount > 0 && <em className="mb-badge over">{pageOverCount}</em>}
+              </button>
+              <button
+                type="button"
+                className={mobilePane === 'inspector' ? 'active' : ''}
+                onClick={() => setMobilePane('inspector')}
+              >
+                <UiIcon.Shapes />
+                <span>속성</span>
+                {selectedIds.length > 0 && <em className="mb-badge sel">{selectedIds.length}</em>}
+              </button>
+            </>
+          )}
+        </nav>
+
+        {/* Mobile Overflow Menu Sheet */}
+        {showMobileMenu && (
+          <div className="mobile-menu-backdrop" onPointerDown={() => setShowMobileMenu(false)}>
+            <div className="mobile-menu-sheet" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label="모바일 메뉴">
+              <div className="mm-head">
+                <strong>도구 및 저장</strong>
+                <span className="storage-pill">저장 {storageLabel}</span>
+              </div>
+
+              <div className="mm-section">
+                <label className="mm-label">주보 선택 ({sortedBulletins.length}주 보관)</label>
+                <div className="mm-row">
+                  <select
+                    className="wk-issue-select"
+                    value={doc.activeBulletinId}
+                    onChange={(e) => {
+                      selectBulletin(e.target.value);
+                      setShowMobileMenu(false);
+                    }}
+                  >
+                    {sortedBulletins.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.date} ({b.issue})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="wk-next-btn"
+                    onClick={() => {
+                      createNextWeekBulletin();
+                      setShowMobileMenu(false);
+                    }}
+                  >
+                    + 다음 주
+                  </button>
+                </div>
+              </div>
+
+              <div className="mm-section">
+                <label className="mm-label">편집 · 안내선</label>
+                <div className="mm-grid">
+                  <button
+                    type="button"
+                    className="tb-toggle"
+                    disabled={!pastRef.current.length}
+                    onClick={() => {
+                      undo();
+                      setShowMobileMenu(false);
+                    }}
+                  >
+                    실행 취소
+                  </button>
+                  <button
+                    type="button"
+                    className="tb-toggle"
+                    disabled={!futureRef.current.length}
+                    onClick={() => {
+                      redo();
+                      setShowMobileMenu(false);
+                    }}
+                  >
+                    다시 실행
+                  </button>
+                  <button
+                    type="button"
+                    className={`tb-toggle${showFolds ? ' active' : ''}`}
+                    onClick={() => setShowFolds((v) => !v)}
+                  >
+                    접는 선
+                  </button>
+                  <button
+                    type="button"
+                    className={`tb-toggle${showSafe ? ' active' : ''}`}
+                    onClick={() => setShowSafe((v) => !v)}
+                  >
+                    안전선
+                  </button>
+                  {!isWeekly && (
+                    <>
+                      <button
+                        type="button"
+                        className={`tb-toggle${snapEnabled ? ' active' : ''}`}
+                        onClick={() => setSnapEnabled((v) => !v)}
+                      >
+                        자석 스냅
+                      </button>
+                      <button
+                        type="button"
+                        className={`tb-toggle${showGrid ? ' active' : ''}`}
+                        onClick={() => setShowGrid((v) => !v)}
+                      >
+                        격자
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              <div className="mm-section">
+                <label className="mm-label">파일 백업 · 내용</label>
+                <div className="mm-grid">
+                  {!isWeekly && (
+                    <button
+                      type="button"
+                      className="tb-btn soft"
+                      onClick={() => {
+                        setShowMobileMenu(false);
+                        handleOpenContentDrawer();
+                      }}
+                    >
+                      <UiIcon.EditDoc />
+                      <span>주보 내용</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="tb-btn"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      exportProjectJson();
+                    }}
+                  >
+                    <UiIcon.Download />
+                    <span>JSON 저장</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="tb-btn"
+                    onClick={() => {
+                      setShowMobileMenu(false);
+                      importInputRef.current?.click();
+                    }}
+                  >
+                    <span>JSON 불러오기</span>
+                  </button>
+                </div>
+              </div>
+
+              <button type="button" className="mm-close-btn" onClick={() => setShowMobileMenu(false)}>
+                닫기
+              </button>
+            </div>
+          </div>
+        )}
 
         {showContentDrawer && (
           <ContentDrawer

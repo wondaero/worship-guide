@@ -217,6 +217,7 @@ export const StudioCanvas = memo(function StudioCanvas({
   snapEnabledRef.current = snapEnabled;
 
   const [fitScale, setFitScale] = useState(0.72);
+  const [compactViewport, setCompactViewport] = useState(false);
   const scale = zoom ?? fitScale;
   const scaleRef = useRef(scale);
   scaleRef.current = scale;
@@ -241,15 +242,18 @@ export const StudioCanvas = memo(function StudioCanvas({
     setCtxMenu(null);
   }, [page.id]);
 
-  // Fit-to-viewport auto scale
+  // Fit-to-viewport auto scale (adapts cleanly for mobile & hidden tab transitions)
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const calc = () => {
-      const padX = 112;
-      const padY = 112;
+      if (el.clientWidth < 60 || el.clientHeight < 60) return;
+      const compact = el.clientWidth < 680;
+      setCompactViewport(compact);
+      const padX = compact ? 20 : 112;
+      const padY = compact ? 44 : 112;
       const s = Math.max(
-        0.25,
+        0.2,
         Math.min(1.35, (el.clientWidth - padX) / (SHEET_W * PX_MM), (el.clientHeight - padY) / (SHEET_H * PX_MM)),
       );
       setFitScale(s);
@@ -1037,8 +1041,17 @@ export const StudioCanvas = memo(function StudioCanvas({
           }
         }}
       >
-        <div className="canvas-stage" style={{ minWidth: scaledW + 76, minHeight: scaledH + 84 }}>
-          <div className="panel-guide-strip" style={{ width: scaledW }}>
+        <div
+          className="canvas-stage"
+          style={{
+            minWidth: compactViewport ? scaledW + 20 : scaledW + 76,
+            minHeight: compactViewport ? scaledH + 40 : scaledH + 84,
+          }}
+        >
+          <div
+            className="panel-guide-strip"
+            style={{ width: scaledW, marginLeft: compactViewport ? 0 : 24 }}
+          >
             {panels.labels.map((p) => (
               <div key={p.title} style={{ width: `${(p.w / SHEET_W) * 100}%` }}>
                 {p.title}
@@ -1046,10 +1059,24 @@ export const StudioCanvas = memo(function StudioCanvas({
             ))}
           </div>
 
-          <div className="artboard-frame" style={{ width: scaledW + 24, height: scaledH + 24 }}>
-            <Rulers scaledW={scaledW} scaledH={scaledH} scale={scale} />
+          <div
+            className="artboard-frame"
+            style={{
+              width: scaledW + (compactViewport ? 0 : 24),
+              height: scaledH + (compactViewport ? 0 : 24),
+            }}
+          >
+            {!compactViewport && <Rulers scaledW={scaledW} scaledH={scaledH} scale={scale} />}
 
-            <div className="artboard-mount" style={{ width: scaledW, height: scaledH, left: 24, top: 24 }}>
+            <div
+              className="artboard-mount"
+              style={{
+                width: scaledW,
+                height: scaledH,
+                left: compactViewport ? 0 : 24,
+                top: compactViewport ? 0 : 24,
+              }}
+            >
               <div
                 ref={sheetRef}
                 className="studio-sheet"
