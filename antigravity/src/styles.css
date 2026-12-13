@@ -2760,6 +2760,226 @@ button:disabled {
   padding: 20px 18px 28px;
 }
 
+/* ========== In-Place Palette Swapper, Artworks, Weekly Pins, Print Proof ========== */
+.palette-swap-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.palette-swap-chip {
+  height: 30px;
+  padding: 0 7px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-border);
+  background: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-ink);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.palette-swap-chip:hover {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+}
+.palette-swap-chip.active {
+  border-color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  color: var(--ui-accent);
+}
+.pal-dots {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+.pal-dots i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.14);
+}
+
+.artwork-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.artwork-card {
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: #fff;
+  text-align: left;
+  transition: all 0.14s;
+}
+.artwork-card:hover {
+  border-color: var(--ui-accent);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+}
+.artwork-card img {
+  width: 100%;
+  height: 76px;
+  object-fit: cover;
+  display: block;
+}
+.artwork-card > div {
+  padding: 6px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.artwork-card strong {
+  font-size: 11.5px;
+}
+.artwork-card span {
+  font-size: 10px;
+  color: var(--ui-muted);
+}
+
+.pin-entry {
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  padding: 8px 9px;
+  background: #fafbfd;
+  margin-top: 6px;
+}
+.pin-entry.is-over {
+  border-color: var(--ui-danger);
+  background: #fff5f5;
+}
+.pin-entry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ui-ink);
+}
+.over-tag {
+  font-style: normal;
+  font-size: 10px;
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #fee2e2;
+  color: var(--ui-danger);
+}
+.pin-btn {
+  border: 1px solid var(--ui-border);
+  border-radius: 99px;
+  background: #fff;
+  color: var(--ui-muted);
+  font-size: 10.5px;
+  padding: 2px 7px;
+}
+.pin-btn.active {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #b45309;
+  font-weight: 700;
+}
+.pin-entry textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: #fff;
+  font-size: 12.5px;
+  resize: vertical;
+}
+
+.proof-modal {
+  width: min(1320px, 95vw);
+  height: min(760px, 90vh);
+  background: #fff;
+  border-radius: 14px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.35);
+}
+.proof-head {
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--ui-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.proof-head h2 {
+  margin: 0 0 2px;
+  font-size: 15.5px;
+}
+.proof-head p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+.proof-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.proof-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+.proof-num input {
+  width: 58px;
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+.proof-body {
+  flex: 1;
+  min-height: 0;
+  background: var(--ui-canvas);
+  padding: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  overflow: auto;
+}
+.proof-sheet-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.proof-sheet-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ui-ink);
+}
+.proof-sheet-title span {
+  font-weight: 400;
+  color: var(--ui-muted);
+}
+.proof-sheet-frame {
+  position: relative;
+  overflow: hidden;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.16);
+}
+.proof-sheet-real {
+  width: 297mm;
+  height: 210mm;
+  position: relative;
+  overflow: hidden;
+}
+
 /* ========== Toast ========== */
 .studio-toast {
   position: fixed;

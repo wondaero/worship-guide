@@ -57,6 +57,7 @@ export interface StudioEl {
   // Text / Typography
   text: string;
   dataField?: TextFieldBind; // optional two-way binding to BulletinData text field
+  pinned?: boolean; // ★ 매주 수정할 문구 고정 표시
   font: string;
   fontSize: number; // pt
   fontWeight: number; // 400 | 500 | 700 | 800

@@ -1,8 +1,8 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { formatKoreanDate, uid } from '../store';
-import type { BulletinData, OrderRow, ServiceBlock, WeeklyIssue } from '../types';
+import type { BulletinData, OrderRow, ServiceBlock, StudioEl, StudioPage, WeeklyIssue } from '../types';
 
-export type WeeklyTab = 'basic' | 'order' | 'news' | 'serve' | 'essay' | 'church';
+export type WeeklyTab = 'basic' | 'order' | 'news' | 'serve' | 'essay' | 'pins' | 'church';
 
 const TABS: [WeeklyTab, string][] = [
   ['basic', '설교·표지'],
@@ -10,14 +10,22 @@ const TABS: [WeeklyTab, string][] = [
   ['news', '교회소식'],
   ['serve', '섬김·청소'],
   ['essay', '말씀에세이'],
+  ['pins', '★ 자유문구'],
   ['church', '교회정보'],
 ];
 
 interface WeeklyQuickEditorProps {
   data: BulletinData;
+  page: StudioPage;
+  pageIdx: number;
+  foldWidths: [number, number, number];
+  overflowMap: Record<string, boolean>;
   activeTab: WeeklyTab;
   onTabChange: (t: WeeklyTab) => void;
   onChangeData: (next: BulletinData) => void;
+  onCommitTextEl: (id: string, text: string) => void;
+  onTogglePinEl: (id: string) => void;
+  onHighlightEl: (id: string) => void;
   issues: WeeklyIssue[];
   activeIssueId: string;
   onSelectIssue: (id: string) => void;
@@ -28,9 +36,16 @@ interface WeeklyQuickEditorProps {
 
 export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
   data,
+  page,
+  pageIdx,
+  foldWidths,
+  overflowMap,
   activeTab,
   onTabChange,
   onChangeData,
+  onCommitTextEl,
+  onTogglePinEl,
+  onHighlightEl,
   issues,
   activeIssueId,
   onSelectIssue,
@@ -38,11 +53,24 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
   onDeleteIssue,
   onSwitchToDesign,
 }: WeeklyQuickEditorProps) {
+  const [pinsOnly, setPinsOnly] = useState(false);
+
   const patch = (fn: (draft: BulletinData) => void) => {
     const next = structuredClone(data);
     fn(next);
     onChangeData(next);
   };
+
+  // Sort free-form canvas texts left->right by fold column, then top->bottom
+  const textEls = page.elements.filter((e): e is StudioEl => e.type === 'text' && !e.hidden);
+  const pinnedCount = textEls.filter((e) => e.pinned).length;
+  const colBreak1 = pageIdx === 0 ? foldWidths[0] : foldWidths[2];
+  const colBreak2 = colBreak1 + foldWidths[1];
+  const colOf = (el: StudioEl) => (el.x + el.w / 2 < colBreak1 ? 0 : el.x + el.w / 2 < colBreak2 ? 1 : 2);
+  const colNames = pageIdx === 0 ? ['접는 면 (왼쪽)', '뒷표지 (가운데)', '앞표지 (오른쪽)'] : ['교회비전 (왼쪽)', '예배순서 (가운데)', '말씀 (오른쪽)'];
+  const sortedTexts = [...textEls]
+    .filter((e) => !pinsOnly || e.pinned)
+    .sort((a, b) => colOf(a) - colOf(b) || a.y - b.y);
 
   return (
     <aside className="weekly-panel">
@@ -412,6 +440,58 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
                 onChange={(e) => patch((d) => (d.message.body = e.target.value))}
               />
             </label>
+          </div>
+        )}
+
+        {activeTab === 'pins' && (
+          <div className="cd-stack">
+            <p className="cd-hint">
+              현재 면(<strong>{page.name}</strong>)에 놓인 모든 텍스트 상자입니다. 매주 바꾸는 문구에 ★를 눌러 모아 보세요.
+            </p>
+            <button
+              type="button"
+              className={`btn-sm full${pinsOnly ? ' primary-sm' : ''}`}
+              disabled={!pinsOnly && pinnedCount === 0}
+              onClick={() => setPinsOnly((v) => !v)}
+            >
+              {pinsOnly ? '전체 문구 보기' : `★ 매주 수정 문구만 보기 (${pinnedCount})`}
+            </button>
+            {sortedTexts.length === 0 ? (
+              <p className="drawer-empty">표시할 텍스트 상자가 없습니다.</p>
+            ) : (
+              sortedTexts.map((el, idx) => {
+                const col = colOf(el);
+                const prevCol = idx > 0 ? colOf(sortedTexts[idx - 1]) : -1;
+                const val = el.dataField ? data[el.dataField] : el.text;
+                const isOver = !!overflowMap[el.id];
+                return (
+                  <div key={el.id}>
+                    {col !== prevCol && <div className="wk-sec-title">{colNames[col]}</div>}
+                    <div className={`pin-entry${isOver ? ' is-over' : ''}`}>
+                      <div className="pin-entry-head">
+                        <span>
+                          {el.name}
+                          {isOver && <em className="over-tag">칸 넘침</em>}
+                        </span>
+                        <button
+                          type="button"
+                          className={`pin-btn${el.pinned ? ' active' : ''}`}
+                          onClick={() => onTogglePinEl(el.id)}
+                        >
+                          {el.pinned ? '★ 매주 수정' : '☆ 매주 수정'}
+                        </button>
+                      </div>
+                      <textarea
+                        rows={Math.min(5, Math.max(1, val.split('\n').length))}
+                        value={val}
+                        onFocus={() => onHighlightEl(el.id)}
+                        onChange={(e) => onCommitTextEl(el.id, e.target.value)}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            )}
           </div>
         )}
 

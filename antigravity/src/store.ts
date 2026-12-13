@@ -1,3 +1,4 @@
+import { idbLoadDoc, idbSaveDoc } from './idb';
 import type { BulletinData, StudioDoc, StudioEl } from './types';
 
 export const SHEET_W = 297;
@@ -296,54 +297,81 @@ function backfillBindings(pages: StudioDoc['pages']) {
   }
 }
 
+export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const parsed = raw as StudioDoc;
+  if (parsed.version !== 1 || !Array.isArray(parsed.pages)) return null;
+  backfillBindings(parsed.pages);
+  if (!Array.isArray(parsed.customTemplates)) parsed.customTemplates = [];
+  for (const ct of parsed.customTemplates) backfillBindings(ct.pages);
+  if (!Array.isArray(parsed.issues) || !parsed.issues.length) {
+    const id = parsed.activeIssueId || 'issue-1';
+    parsed.activeIssueId = id;
+    parsed.issues = [
+      {
+        id,
+        date: parsed.data.date,
+        issue: parsed.data.issue,
+        title: parsed.title,
+        templateId: parsed.templateId,
+        palette: parsed.palette,
+        pages: parsed.pages,
+        data: parsed.data,
+        updatedAt: parsed.updatedAt || Date.now(),
+      },
+    ];
+  } else {
+    for (const it of parsed.issues) backfillBindings(it.pages);
+  }
+  return parsed;
+}
+
 export function loadDoc(): StudioDoc | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed?.version === 1 && Array.isArray(parsed.pages)) {
-      const doc = parsed as StudioDoc;
-      backfillBindings(doc.pages);
-      if (!Array.isArray(doc.customTemplates)) doc.customTemplates = [];
-      for (const ct of doc.customTemplates) backfillBindings(ct.pages);
-      if (!Array.isArray(doc.issues) || !doc.issues.length) {
-        const id = doc.activeIssueId || 'issue-1';
-        doc.activeIssueId = id;
-        doc.issues = [
-          {
-            id,
-            date: doc.data.date,
-            issue: doc.data.issue,
-            title: doc.title,
-            templateId: doc.templateId,
-            palette: doc.palette,
-            pages: doc.pages,
-            data: doc.data,
-            updatedAt: doc.updatedAt || Date.now(),
-          },
-        ];
-      } else {
-        for (const it of doc.issues) backfillBindings(it.pages);
-      }
-      return doc;
-    }
+    return normalizeStudioDoc(JSON.parse(raw));
   } catch {
-    // ignore corrupted storage
+    return null;
   }
-  return null;
+}
+
+export async function loadDocAsync(): Promise<StudioDoc | null> {
+  const fromIdb = await idbLoadDoc();
+  if (fromIdb) return normalizeStudioDoc(fromIdb);
+  return loadDoc();
 }
 
 let saveTimer: number | null = null;
 let pendingDoc: StudioDoc | null = null;
 let pendingOnError: ((err: string) => void) | null = null;
 
+/** Saves full document (including heavy archives & images) to IndexedDB, plus lightweight draft mirror to localStorage */
 export function saveDoc(doc: StudioDoc): string {
+  // 1. Primary unlimited async store in IndexedDB
+  void idbSaveDoc(doc).then((ok) => {
+    if (!ok) {
+      // Fallback to localStorage error reporting only if both fail
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
+        pendingOnError?.('');
+      } catch {
+        pendingOnError?.('브라우저 저장 공간을 확인하거나 JSON으로 백업해 주세요.');
+      }
+    }
+  });
+  // 2. Best-effort fast mirror in localStorage (skip heavy uploads/archive if it exceeds 5MB quota)
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(doc));
-    return '';
   } catch {
-    return '저장 공간이 가득 찼습니다. 큰 업로드 이미지를 삭제하거나 JSON으로 백업해 주세요.';
+    try {
+      const lite: StudioDoc = { ...doc, uploads: [], issues: doc.issues?.slice(0, 1) };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(lite));
+    } catch {
+      // IndexedDB holds the full copy safely
+    }
   }
+  return '';
 }
 
 export function flushPendingSave() {
@@ -360,7 +388,7 @@ export function flushPendingSave() {
   cb?.(err);
 }
 
-/** Non-blocking debounced persistence using requestIdleCallback so edits stay <1ms */
+/** Non-blocking debounced persistence using requestIdleCallback + IndexedDB so edits stay <1ms */
 export function scheduleSaveDoc(doc: StudioDoc, onError?: (err: string) => void) {
   pendingDoc = doc;
   pendingOnError = onError ?? null;
@@ -376,7 +404,7 @@ export function scheduleSaveDoc(doc: StudioDoc, onError?: (err: string) => void)
     } else {
       run();
     }
-  }, 320);
+  }, 300);
 }
 
 export function readAndResizeImage(file: File, maxDim = 1600): Promise<{ src: string; w: number; h: number }> {

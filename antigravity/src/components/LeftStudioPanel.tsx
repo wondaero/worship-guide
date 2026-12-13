@@ -1,4 +1,5 @@
 import { memo, useRef, useState } from 'react';
+import { COVER_ARTWORKS } from '../artwork';
 import { CHURCH_ICONS, ChurchIcon, UiIcon } from '../icons';
 import { createEl, r1, readAndResizeImage, uid } from '../store';
 import { TEMPLATES } from '../templates';
@@ -21,6 +22,7 @@ interface LeftStudioPanelProps {
   selectedIds: string[];
   overflowMap: Record<string, boolean>;
   onApplyTemplate: (templateId: string) => void;
+  onSwapPalette: (templateId: string) => void;
   onSaveCustomTemplate: (name: string, season: string) => void;
   onApplyCustomTemplate: (id: string) => void;
   onDeleteCustomTemplate: (id: string) => void;
@@ -65,6 +67,7 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
   selectedIds,
   overflowMap,
   onApplyTemplate,
+  onSwapPalette,
   onSaveCustomTemplate,
   onApplyCustomTemplate,
   onDeleteCustomTemplate,
@@ -247,6 +250,27 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
             )}
 
             <div className="drawer-sec">
+              <h3>배치 유지 · 시즌 색감만 바꾸기</h3>
+              <div className="palette-swap-grid">
+                {TEMPLATES.map((tpl) => (
+                  <button
+                    key={`pal-${tpl.id}`}
+                    type="button"
+                    className={`palette-swap-chip${doc.templateId === tpl.id ? ' active' : ''}`}
+                    title={`${tpl.name} 색감만 적용 (현재 도형·사진 배치 유지)`}
+                    onClick={() => onSwapPalette(tpl.id)}
+                  >
+                    <span className="pal-dots">
+                      <i style={{ background: tpl.palette[2] }} />
+                      <i style={{ background: tpl.palette[3] }} />
+                    </span>
+                    <span>{tpl.name.split(' ')[0]}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="drawer-sec">
               <h3>기본 제공 템플릿 ({TEMPLATES.length})</h3>
             <div className="tpl-list">
               {TEMPLATES.map((tpl) => {
@@ -389,6 +413,37 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
                   <div className="shape-prev qr">QR</div>
                   <span>QR 코드</span>
                 </button>
+              </div>
+            </div>
+
+            <div className="drawer-sec">
+              <h3>표지 벡터 아트웍 (인쇄 선명 · 1KB)</h3>
+              <div className="artwork-grid">
+                {COVER_ARTWORKS.map((art) => (
+                  <button
+                    key={art.id}
+                    type="button"
+                    className="artwork-card"
+                    onClick={() =>
+                      onAddElement(
+                        createEl('image', {
+                          name: `아트웍: ${art.name}`,
+                          src: art.src,
+                          w: 84,
+                          h: 108,
+                          radius: 3,
+                          imageFit: 'cover',
+                        }),
+                      )
+                    }
+                  >
+                    <img src={art.src} alt={art.name} />
+                    <div>
+                      <strong>{art.name}</strong>
+                      <span>{art.season}</span>
+                    </div>
+                  </button>
+                ))}
               </div>
             </div>
 

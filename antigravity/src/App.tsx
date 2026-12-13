@@ -8,13 +8,14 @@ import {
   createEl,
   flushPendingSave,
   loadDoc,
+  loadDocAsync,
   r1,
   scheduleSaveDoc,
   SHEET_H,
   SHEET_W,
   uid,
 } from './store';
-import { createInitialDoc, TEMPLATES } from './templates';
+import { createInitialDoc, swapSeasonPalette, TEMPLATES } from './templates';
 import type {
   BulletinData,
   SavedTemplate,
@@ -28,6 +29,7 @@ import { ContentDrawer } from './components/ContentDrawer';
 import { ElementNode } from './components/ElementNode';
 import { LeftStudioPanel, type LeftTab } from './components/LeftStudioPanel';
 import { MobilePreviewModal } from './components/MobilePreviewModal';
+import { PrintProofModal } from './components/PrintProofModal';
 import { RightInspector } from './components/RightInspector';
 import { StudioCanvas } from './components/StudioCanvas';
 import { WeeklyQuickEditor, type WeeklyTab } from './components/WeeklyQuickEditor';
@@ -72,9 +74,24 @@ export default function App() {
   const [overflowMap, setOverflowMap] = useState<Record<string, boolean>>({});
   const [showContentDrawer, setShowContentDrawer] = useState(false);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
+  const [showPrintProof, setShowPrintProof] = useState(false);
   const [isPrinting, setIsPrinting] = useState(false);
   const [saveErr, setSaveErr] = useState('');
   const [toast, setToast] = useState('');
+
+  // Hydrate full archive & high-res uploads from IndexedDB once on mount
+  useEffect(() => {
+    let alive = true;
+    loadDocAsync().then((loaded) => {
+      if (!alive || !loaded) return;
+      if ((loaded.updatedAt || 0) >= (docRef.current.updatedAt || 0)) {
+        setDoc(loaded);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const pastRef = useRef<StudioDoc[]>([]);
   const futureRef = useRef<StudioDoc[]>([]);
@@ -489,6 +506,30 @@ export default function App() {
     },
     [commitDoc, notify],
   );
+
+  const handleSwapPalette = useCallback(
+    (templateId: string) => {
+      const tpl = TEMPLATES.find((t) => t.id === templateId);
+      if (!tpl) return;
+      const next = swapSeasonPalette(docRef.current, templateId);
+      commitDoc(next);
+      notify(`배치를 유지한 채 "${tpl.name}" 시즌 색감만 적용했습니다.`);
+    },
+    [commitDoc, notify],
+  );
+
+  const handleTogglePinEl = useCallback(
+    (id: string) => {
+      const curPage = docRef.current.pages[pageIdxRef.current];
+      const nextEls = curPage.elements.map((e) => (e.id === id ? { ...e, pinned: !e.pinned } : e));
+      updateCurrentPageElements(nextEls, true);
+    },
+    [updateCurrentPageElements],
+  );
+
+  const handleHighlightEl = useCallback((id: string) => {
+    setSelectedIds([id]);
+  }, []);
 
   const saveCustomTemplate = useCallback(
     (name: string, season: string) => {
@@ -974,7 +1015,7 @@ export default function App() {
                 e.target.value = '';
               }}
             />
-            <button type="button" className="tb-btn primary" onClick={triggerPrint}>
+            <button type="button" className="tb-btn primary" onClick={() => setShowPrintProof(true)}>
               <UiIcon.Print />
               <span>A4 인쇄</span>
             </button>
@@ -987,9 +1028,16 @@ export default function App() {
           {isWeekly ? (
             <WeeklyQuickEditor
               data={doc.data}
+              page={page}
+              pageIdx={pageIdx}
+              foldWidths={doc.foldWidths}
+              overflowMap={overflowMap}
               activeTab={weeklyTab}
               onTabChange={setWeeklyTab}
               onChangeData={updateBulletinData}
+              onCommitTextEl={handleCommitTextElement}
+              onTogglePinEl={handleTogglePinEl}
+              onHighlightEl={handleHighlightEl}
               issues={issues}
               activeIssueId={activeIssueId}
               onSelectIssue={selectIssue}
@@ -1006,6 +1054,7 @@ export default function App() {
               selectedIds={selectedIds}
               overflowMap={overflowMap}
               onApplyTemplate={applyTemplate}
+              onSwapPalette={handleSwapPalette}
               onSaveCustomTemplate={saveCustomTemplate}
               onApplyCustomTemplate={applyCustomTemplate}
               onDeleteCustomTemplate={deleteCustomTemplate}
@@ -1078,6 +1127,18 @@ export default function App() {
 
         {showMobilePreview && (
           <MobilePreviewModal doc={doc} onClose={() => setShowMobilePreview(false)} />
+        )}
+
+        {showPrintProof && (
+          <PrintProofModal
+            doc={doc}
+            onPatchDoc={patchDoc}
+            onPrintNow={() => {
+              setShowPrintProof(false);
+              triggerPrint();
+            }}
+            onClose={() => setShowPrintProof(false)}
+          />
         )}
 
         {toast && <div className="studio-toast">{toast}</div>}

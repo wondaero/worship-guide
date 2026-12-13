@@ -690,6 +690,71 @@ export const TEMPLATES: TemplatePreset[] = SPECS.map(({ meta, spec }) => ({
   build: (data: BulletinData) => buildTrifoldFromSpec(spec, data),
 }));
 
+/**
+ * 배치·도형·커스텀 사진·텍스트는 100% 유지하면서 시즌 색감(배경·강조색·보조색·연한카드·글자색)만 교체한다.
+ */
+export function swapSeasonPalette(doc: StudioDoc, targetTemplateId: string): StudioDoc {
+  const target = SPECS.find((s) => s.meta.id === targetTemplateId);
+  if (!target) return doc;
+
+  const currentSpec = SPECS.find((s) => s.meta.id === doc.templateId)?.spec;
+  const oldPalette = doc.palette; // [primary, secondary, soft, ink, bg, '#ffffff']
+  const newSpec = target.spec;
+  const newPalette = [newSpec.primary, newSpec.secondary, newSpec.soft, newSpec.ink, newSpec.bg, '#ffffff'];
+
+  const colorMap = new Map<string, string>();
+  const register = (from: string | undefined, to: string) => {
+    if (!from) return;
+    colorMap.set(from.toLowerCase(), to);
+  };
+
+  register(oldPalette[0], newSpec.primary);
+  register(oldPalette[1], newSpec.secondary);
+  register(oldPalette[2], newSpec.soft);
+  register(oldPalette[3], newSpec.ink);
+  register(oldPalette[4], newSpec.bg);
+  if (currentSpec) {
+    register(currentSpec.bg, newSpec.bg);
+    register(currentSpec.coverBg, newSpec.coverBg);
+    register(currentSpec.primary, newSpec.primary);
+    register(currentSpec.secondary, newSpec.secondary);
+    register(currentSpec.soft, newSpec.soft);
+    register(currentSpec.ink, newSpec.ink);
+  }
+  for (const p of doc.pages) {
+    register(p.bg, newSpec.bg);
+  }
+
+  const remap = (c: string | undefined): string => {
+    if (!c || c === 'transparent') return c ?? 'transparent';
+    return colorMap.get(c.toLowerCase()) ?? c;
+  };
+
+  const remapEl = (el: StudioEl): StudioEl => ({
+    ...el,
+    fill: remap(el.fill),
+    stroke: remap(el.stroke),
+    color: remap(el.color),
+    accentColor: el.accentColor ? remap(el.accentColor) : el.accentColor,
+    accent2Color: el.accent2Color ? remap(el.accent2Color) : el.accent2Color,
+    softColor: el.softColor ? remap(el.softColor) : el.softColor,
+    children: el.children?.map(remapEl),
+  });
+
+  const pages: StudioPage[] = doc.pages.map((p) => ({
+    ...p,
+    bg: newSpec.bg,
+    elements: p.elements.map(remapEl),
+  }));
+
+  return {
+    ...doc,
+    templateId: target.meta.id,
+    palette: newPalette,
+    pages,
+  };
+}
+
 export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
   const data = defaultBulletinData();
   const tpl = TEMPLATES.find((t) => t.id === templateId) ?? TEMPLATES[0];
