@@ -5,7 +5,13 @@ import {
   idbLoadDoc,
   idbSaveDocWithImages,
 } from './idb';
-import type { BulletinData, ChurchInfoData, StudioDoc, StudioEl, WeeklyBulletin } from './types';
+import type { BulletinData, BulletinStatus, ChurchInfoData, RotationGroup, StudioDoc, StudioEl, WeeklyBulletin } from './types';
+import {
+  advanceRotationsForNextWeek,
+  createDefaultRotations,
+  formatSlugFromDate,
+  snapshotRotationVars,
+} from './vars';
 
 export const SHEET_W = 297;
 export const SHEET_H = 210;
@@ -171,9 +177,9 @@ export function defaultBulletinData(): BulletinData {
         id: 'sv1',
         name: '주일 낮 예배',
         rows: [
-          { id: 'r1', kind: 'row', label: '예배시작기도', person: '김OO 집사', note: '1부: 이OO 집사' },
+          { id: 'r1', kind: 'row', label: '예배시작기도', person: '{{대표기도}}', note: '' },
           { id: 'r2', kind: 'row', label: '찬양과 경배', person: '다 같 이', note: '' },
-          { id: 'r3', kind: 'row', label: '헌금', person: '박OO 집사', note: '' },
+          { id: 'r3', kind: 'row', label: '헌금', person: '{{헌금위원}}', note: '' },
           { id: 'r4', kind: 'row', label: '인사와 광고', person: '다 같 이', note: '' },
           { id: 'r5', kind: 'row', label: '설교 본문', person: '다 같 이', note: '' },
           { id: 'r6', kind: 'row', label: '말씀 선포', person: '담임목사', note: '' },
@@ -214,16 +220,16 @@ export function defaultBulletinData(): BulletinData {
       },
     ],
     serveNext: [
-      { id: 'sn1', a: '예배 안내', b: '최OO 집사' },
-      { id: 'sn2', a: '대표 기도', b: '이OO 권사' },
-      { id: 'sn3', a: '봉헌 위원', b: '정OO 집사' },
-      { id: 'sn4', a: '청소 관리', b: '2목장' },
+      { id: 'sn1', a: '예배 안내', b: '{{예배안내}}' },
+      { id: 'sn2', a: '대표 기도', b: '{{대표기도}}' },
+      { id: 'sn3', a: '봉헌 위원', b: '{{헌금위원}}' },
+      { id: 'sn4', a: '청소 관리', b: '{{청소관리}}' },
     ],
     cleaning: [
-      { id: 'cl1', a: '본당', b: '1목장' },
-      { id: 'cl2', a: '2층 로비', b: '2목장' },
-      { id: 'cl3', a: '교육관', b: '청년부' },
-      { id: 'cl4', a: '식당·주방', b: '여전도회' },
+      { id: 'cl1', a: '본당', b: '{{본당청소}}' },
+      { id: 'cl2', a: '2층 로비', b: '{{로비청소}}' },
+      { id: 'cl3', a: '교육관', b: '{{교육관청소}}' },
+      { id: 'cl4', a: '식당·주방', b: '{{식당청소}}' },
     ],
     worshipTimes: [
       { id: 'wt1', name: '1부 예배', time: '08:45', place: '본당' },
@@ -324,17 +330,31 @@ export function extractChurchInfo(d: BulletinData): ChurchInfoData {
   };
 }
 
-export function extractWeeklyBulletin(d: BulletinData, id: string, updatedAt = Date.now()): WeeklyBulletin {
+export function extractWeeklyBulletin(
+  d: BulletinData,
+  id: string,
+  updatedAt = Date.now(),
+  opts?: {
+    slug?: string;
+    status?: BulletinStatus;
+    vars?: Record<string, string>;
+    publishedAt?: number;
+  },
+): WeeklyBulletin {
   return {
     id,
+    slug: opts?.slug || formatSlugFromDate(d.date),
     date: d.date,
     issue: d.issue,
+    status: opts?.status ?? 'published',
+    vars: opts?.vars ?? d.vars ?? {},
     sermon: d.sermon,
     services: d.services,
     news: d.news,
     serveNext: d.serveNext,
     cleaning: d.cleaning,
     message: d.message,
+    publishedAt: opts?.publishedAt,
     updatedAt,
   };
 }
@@ -350,6 +370,7 @@ export function composeBulletinData(church: ChurchInfoData, b: WeeklyBulletin): 
     serveNext: b.serveNext,
     cleaning: b.cleaning,
     message: b.message,
+    vars: b.vars ?? {},
   };
 }
 
@@ -357,16 +378,30 @@ export function sortBulletinsDesc(list: WeeklyBulletin[]): WeeklyBulletin[] {
   return [...list].sort((a, b) => b.date.localeCompare(a.date) || b.updatedAt - a.updatedAt);
 }
 
-/** 가장 최근 주보를 복사해 날짜 +7일, 호수 +1(형식 무관), 에세이 본문 비움으로 다음 주 주보를 만든다 */
-export function buildNextWeeklyBulletin(bulletins: WeeklyBulletin[]): WeeklyBulletin {
+/**
+ * 가장 최근 주보를 복사해 날짜 +7일, 호수 +1(형식 무관), 에세이 본문 비움,
+ * 그리고 로테이션 기준표에서 Auto=ON 항목만 다음 순번(+1)으로 이동한 스냅샷을 박제해 다음 주 주보를 만든다.
+ */
+export function buildNextWeeklyBulletin(
+  bulletins: WeeklyBulletin[],
+  rotations: RotationGroup[],
+): { bulletin: WeeklyBulletin; nextRotations: RotationGroup[] } {
   const latest = sortBulletinsDesc(bulletins)[0];
   const src = latest ?? extractWeeklyBulletin(defaultBulletinData(), 'b-1');
   const nextDate = addDays(src.date, 7);
   const nextIssue = incrementIssueNumber(src.issue, nextDate);
+  const existingSlugs = bulletins.map((b) => b.slug);
+  const nextSlug = formatSlugFromDate(nextDate, existingSlugs);
+  const { nextRotations, snapshotVars } = advanceRotationsForNextWeek(rotations);
+
   const copy = structuredClone(src);
   copy.id = `b-${uid()}`;
+  copy.slug = nextSlug;
   copy.date = nextDate;
   copy.issue = nextIssue;
+  copy.status = 'draft';
+  copy.publishedAt = undefined;
+  copy.vars = snapshotVars;
   copy.services.forEach((sv) => {
     sv.id = uid();
     sv.rows.forEach((r) => {
@@ -384,7 +419,7 @@ export function buildNextWeeklyBulletin(bulletins: WeeklyBulletin[]): WeeklyBull
   });
   copy.message = { title: '', body: '' };
   copy.updatedAt = Date.now();
-  return copy;
+  return { bulletin: copy, nextRotations };
 }
 
 const NAME_TO_BIND: Record<string, StudioEl['dataField']> = {
@@ -405,7 +440,7 @@ function backfillBindings(pages: StudioDoc['pages']) {
   }
 }
 
-/** 구버전(data 단독 또는 issues[] 구조)을 church(고정) + bulletins[](주마다) 구조로 손실 없이 자동 마이그레이션 */
+/** 구버전(data 단독, issues[], slug/vars 미포함 구조)을 church + rotations + bulletins[] 구조로 손실 없이 자동 마이그레이션 */
 export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
   if (!raw || typeof raw !== 'object') return null;
   const parsed = raw as Partial<StudioDoc> & { data?: BulletinData };
@@ -417,27 +452,57 @@ export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
 
   const fallbackData = parsed.data ?? defaultBulletinData();
   const church: ChurchInfoData = parsed.church ?? extractChurchInfo(fallbackData);
+  const rotations: RotationGroup[] =
+    Array.isArray(parsed.rotations) && parsed.rotations.length > 0
+      ? parsed.rotations.map((r) => ({
+          id: r.id || `rot-${uid()}`,
+          title: String(r.title || '').trim() || '항목',
+          members: Array.isArray(r.members) ? r.members.map(String) : [],
+          activeIndex: typeof r.activeIndex === 'number' ? Math.max(0, r.activeIndex) : 0,
+          auto: typeof r.auto === 'boolean' ? r.auto : true,
+        }))
+      : createDefaultRotations();
+  const defaultVars = snapshotRotationVars(rotations);
 
-  let bulletins: WeeklyBulletin[];
+  let rawBulletins: WeeklyBulletin[];
   let activeBulletinId: string;
 
   if (Array.isArray(parsed.bulletins) && parsed.bulletins.length > 0) {
-    bulletins = parsed.bulletins;
+    rawBulletins = parsed.bulletins;
     activeBulletinId =
-      parsed.activeBulletinId && bulletins.some((b) => b.id === parsed.activeBulletinId)
+      parsed.activeBulletinId && rawBulletins.some((b) => b.id === parsed.activeBulletinId)
         ? parsed.activeBulletinId
-        : bulletins[0].id;
+        : rawBulletins[0].id;
   } else if (Array.isArray(parsed.issues) && parsed.issues.length > 0) {
-    bulletins = parsed.issues.map((it) => extractWeeklyBulletin(it.data, it.id, it.updatedAt));
+    rawBulletins = parsed.issues.map((it) =>
+      extractWeeklyBulletin(it.data, it.id, it.updatedAt, { status: 'published', vars: { ...defaultVars } }),
+    );
     activeBulletinId =
-      parsed.activeIssueId && bulletins.some((b) => b.id === parsed.activeIssueId)
+      parsed.activeIssueId && rawBulletins.some((b) => b.id === parsed.activeIssueId)
         ? parsed.activeIssueId
-        : bulletins[0].id;
+        : rawBulletins[0].id;
   } else {
-    const first = extractWeeklyBulletin(fallbackData, 'b-1', parsed.updatedAt || Date.now());
-    bulletins = [first];
+    const first = extractWeeklyBulletin(fallbackData, 'b-1', parsed.updatedAt || Date.now(), {
+      status: 'published',
+      vars: { ...defaultVars },
+    });
+    rawBulletins = [first];
     activeBulletinId = first.id;
   }
+
+  // Ensure every bulletin has a unique YYYYMMDD slug, status, and vars snapshot
+  const usedSlugs: string[] = [];
+  const bulletins: WeeklyBulletin[] = rawBulletins.map((b) => {
+    const candidate = b.slug && !usedSlugs.includes(b.slug) ? b.slug : formatSlugFromDate(b.date, usedSlugs);
+    usedSlugs.push(candidate);
+    const hasVars = b.vars && typeof b.vars === 'object' && Object.keys(b.vars).length > 0;
+    return {
+      ...b,
+      slug: candidate,
+      status: b.status === 'draft' ? 'draft' : 'published',
+      vars: hasVars ? b.vars : { ...defaultVars },
+    };
+  });
 
   const active = bulletins.find((b) => b.id === activeBulletinId) ?? bulletins[0];
   const data = composeBulletinData(church, active);
@@ -454,6 +519,7 @@ export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
     palette: parsed.palette || ['#6f7548', '#a87d6f', '#f0ebe0', '#2b2a28', '#fbfaf6', '#ffffff'],
     pages: parsed.pages,
     church,
+    rotations,
     bulletins,
     activeBulletinId: active.id,
     data,

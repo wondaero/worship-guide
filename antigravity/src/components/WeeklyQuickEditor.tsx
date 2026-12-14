@@ -1,6 +1,15 @@
 import { memo, useState } from 'react';
 import { formatKoreanDate, sortBulletinsDesc, uid } from '../store';
-import type { BulletinData, FitStatus, OrderRow, ServiceBlock, StudioEl, StudioPage, WeeklyBulletin } from '../types';
+import type {
+  BulletinData,
+  FitStatus,
+  OrderRow,
+  RotationGroup,
+  ServiceBlock,
+  StudioEl,
+  StudioPage,
+  WeeklyBulletin,
+} from '../types';
 
 export type WeeklyTab = 'basic' | 'order' | 'news' | 'serve' | 'essay' | 'pins' | 'church';
 
@@ -8,7 +17,7 @@ const TABS: [WeeklyTab, string][] = [
   ['basic', '설교·표지'],
   ['order', '예배순서'],
   ['news', '교회소식'],
-  ['serve', '섬김·청소'],
+  ['serve', '로테이션·섬김'],
   ['essay', '말씀에세이'],
   ['pins', '★ 자유문구'],
   ['church', '교회정보'],
@@ -26,6 +35,10 @@ interface WeeklyQuickEditorProps {
   onCommitTextEl: (id: string, text: string) => void;
   onTogglePinEl: (id: string) => void;
   onHighlightEl: (id: string) => void;
+  rotations: RotationGroup[];
+  activeVars: Record<string, string>;
+  onOverrideVar: (title: string, val: string) => void;
+  onOpenDataPage: () => void;
   bulletins: WeeklyBulletin[];
   activeBulletinId: string;
   onSelectBulletin: (id: string) => void;
@@ -46,6 +59,10 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
   onCommitTextEl,
   onTogglePinEl,
   onHighlightEl,
+  rotations,
+  activeVars,
+  onOverrideVar,
+  onOpenDataPage,
   bulletins,
   activeBulletinId,
   onSelectBulletin,
@@ -367,6 +384,59 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
 
         {activeTab === 'serve' && (
           <div className="cd-stack">
+            <div className="cd-card rot-quick-card">
+              <div className="rot-quick-head">
+                <h3>이번 주 로테이션 ({`{{변수}}`} 대타 변경)</h3>
+                <button type="button" className="wk-design-link" onClick={onOpenDataPage}>
+                  명단·Auto 관리 →
+                </button>
+              </div>
+              <p className="cd-hint">
+                여기서 바꾸면 <strong>이번 주 주보만</strong> 수정되며, 다음 주 자동 순번은 유지됩니다.
+              </p>
+              <div className="rot-quick-list">
+                {rotations.map((r) => {
+                  const currentVal = activeVars[r.title] ?? r.members[r.activeIndex] ?? '';
+                  const inList = r.members.includes(currentVal);
+                  return (
+                    <div key={r.id} className="rot-quick-row">
+                      <div className="rot-quick-label">
+                        <strong>{r.title}</strong>
+                        <span className={`rot-mini-pill${r.auto ? ' on' : ''}`}>
+                          {r.auto ? 'Auto' : '고정'}
+                        </span>
+                      </div>
+                      <div className="rot-quick-inputs">
+                        {r.members.length > 0 && (
+                          <select
+                            value={inList ? currentVal : '__custom__'}
+                            onChange={(e) => {
+                              if (e.target.value !== '__custom__') {
+                                onOverrideVar(r.title, e.target.value);
+                              }
+                            }}
+                            aria-label={`${r.title} 명단 선택`}
+                          >
+                            {!inList && <option value="__custom__">직접 입력</option>}
+                            {r.members.map((m, i) => (
+                              <option key={`${r.id}-o-${i}`} value={m}>
+                                {m}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <input
+                          value={currentVal}
+                          placeholder="직접 입력"
+                          onChange={(e) => onOverrideVar(r.title, e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="cd-card">
               <h3>다음주 섬김안내</h3>
               <div className="cd-rows">

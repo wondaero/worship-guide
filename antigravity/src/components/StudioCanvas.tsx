@@ -4,6 +4,7 @@ import { isRenderableImage } from '../idb';
 import { recordInteractionCost, subscribePerf, type PerfSnapshot } from '../perf';
 import { PX_MM, r1, SHEET_H, SHEET_W } from '../store';
 import type { FitStatus, StudioDoc, StudioEl, StudioPage } from '../types';
+import { collectDocUnresolvedVars } from '../vars';
 import { ElementNode } from './ElementNode';
 
 type Box = { x: number; y: number; w: number; h: number };
@@ -1002,14 +1003,26 @@ export const StudioCanvas = memo(function StudioCanvas({
     [page.elements, fitMap],
   );
 
+  const unresolvedVars = useMemo(
+    () => collectDocUnresolvedVars([page], doc.data),
+    [page, doc.data],
+  );
+
   const scaledW = SHEET_W * PX_MM * scale;
   const scaledH = SHEET_H * PX_MM * scale;
 
   return (
     <div className="canvas-shell">
-      {(overflowEls.length > 0 || shrunkEls.length > 0) && (
-        <div className={`canvas-banner${overflowEls.length > 0 ? ' is-error' : ' is-shrunk'}`}>
+      {(overflowEls.length > 0 || shrunkEls.length > 0 || unresolvedVars.length > 0) && (
+        <div
+          className={`canvas-banner${overflowEls.length > 0 || unresolvedVars.length > 0 ? ' is-error' : ' is-shrunk'}`}
+        >
           <div className="banner-msgs">
+            {unresolvedVars.length > 0 && (
+              <span className="banner-over">
+                미연결 변수: {unresolvedVars.map((v) => `{{${v}}}`).join(', ')} (데이터 관리에서 등록하거나 오타를 확인하세요)
+              </span>
+            )}
             {overflowEls.length > 0 && (
               <span className="banner-over">
                 넘침 경고 {overflowEls.length}개 (최소 축소 하한 도달 — 내용을 줄이거나 칸을 넓혀 주세요)

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import type { Session } from '@supabase/supabase-js';
 import { UiIcon } from './icons';
 import { getStorageSummary, isRenderableImage } from './idb';
 import { clearFitCache, ensureFontsForList, recordInteractionCost } from './perf';
+import { useAppRoute } from './router';
 import {
   buildNextWeeklyBulletin,
   cloneWithNewIds,
@@ -23,24 +25,38 @@ import {
   sortBulletinsDesc,
   uid,
 } from './store';
+import {
+  fetchAdminDocFromCloud,
+  getAdminSession,
+  isSupabaseConfigured,
+  signOutAdmin,
+  subscribeAuth,
+  syncAdminDocToCloud,
+} from './supabase';
 import { createInitialDoc, swapSeasonPalette, TEMPLATES } from './templates';
 import type {
   BulletinData,
+  BulletinStatus,
+  ChurchInfoData,
   FitStatus,
+  RotationGroup,
   SavedTemplate,
   StudioDoc,
   StudioEl,
   StudioPage,
   UploadedAsset,
 } from './types';
+import { formatSlugFromDate, renameRotationVarInDoc, snapshotRotationVars } from './vars';
 import { ContentDrawer } from './components/ContentDrawer';
 import { ElementNode } from './components/ElementNode';
 import { LeftStudioPanel, type LeftTab } from './components/LeftStudioPanel';
-import { MobilePreviewModal } from './components/MobilePreviewModal';
-import { PrintProofModal } from './components/PrintProofModal';
 import { RightInspector } from './components/RightInspector';
 import { StudioCanvas } from './components/StudioCanvas';
 import { WeeklyQuickEditor, type WeeklyTab } from './components/WeeklyQuickEditor';
+import { AdminLoginPage } from './pages/AdminLoginPage';
+import { DataManagementPage } from './pages/DataManagementPage';
+import { PrintPage } from './pages/PrintPage';
+import { PublicViewerPage } from './pages/PublicViewerPage';
 
 type StudioMode = 'design' | 'weekly';
 type MobilePane = 'panel' | 'canvas' | 'inspector';
@@ -49,12 +65,27 @@ type PendingTemplateConfirm =
   | { kind: 'builtin'; id: string; name: string }
   | { kind: 'custom'; id: string; name: string };
 
-/** Keep church, active bulletin in bulletins[], and projected data cleanly in sync */
+/** Keep church, active bulletin (with slug/status/vars preserved), and projected data cleanly in sync */
 function syncDocData(doc: StudioDoc, nextData: BulletinData): StudioDoc {
   const church = extractChurchInfo(nextData);
   const now = Date.now();
   const activeId = doc.activeBulletinId || doc.bulletins[0]?.id || 'b-1';
-  const updatedBulletin = extractWeeklyBulletin(nextData, activeId, now);
+  const prevBulletin = doc.bulletins.find((b) => b.id === activeId);
+  const otherSlugs = doc.bulletins.filter((b) => b.id !== activeId).map((b) => b.slug);
+  // Draft bulletins auto-update slug when date changes; published bulletins keep stable URL slug
+  const nextSlug =
+    prevBulletin && prevBulletin.status === 'published'
+      ? prevBulletin.slug
+      : prevBulletin && prevBulletin.date === nextData.date
+        ? prevBulletin.slug
+        : formatSlugFromDate(nextData.date, otherSlugs);
+
+  const updatedBulletin = extractWeeklyBulletin(nextData, activeId, now, {
+    slug: nextSlug,
+    status: prevBulletin?.status ?? 'published',
+    vars: prevBulletin?.vars ?? nextData.vars ?? snapshotRotationVars(doc.rotations),
+    publishedAt: prevBulletin?.publishedAt,
+  });
   const exists = doc.bulletins.some((b) => b.id === activeId);
   const bulletins = exists
     ? doc.bulletins.map((b) => (b.id === activeId ? updatedBulletin : b))
@@ -70,8 +101,13 @@ function syncDocData(doc: StudioDoc, nextData: BulletinData): StudioDoc {
 }
 
 export default function App() {
+  const [route, navigate] = useAppRoute();
   const [doc, setDoc] = useState<StudioDoc>(() => loadDoc() ?? createInitialDoc('olive-classic'));
-  const [mode, setMode] = useState<StudioMode>('weekly');
+  const [adminSession, setAdminSession] = useState<Session | null>(null);
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured);
+  const [cloudStatus, setCloudStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>(
+    isSupabaseConfigured ? 'syncing' : 'local',
+  );
   const [mobilePane, setMobilePane] = useState<MobilePane>('panel');
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [weeklyTab, setWeeklyTab] = useState<WeeklyTab>('basic');
@@ -85,17 +121,18 @@ export default function App() {
   const [zoom, setZoom] = useState<number | null>(null);
   const [fitMap, setFitMap] = useState<Record<string, FitStatus>>({});
   const [showContentDrawer, setShowContentDrawer] = useState(false);
-  const [showMobilePreview, setShowMobilePreview] = useState(false);
-  const [showPrintProof, setShowPrintProof] = useState(false);
   const [pendingTemplate, setPendingTemplate] = useState<PendingTemplateConfirm | null>(null);
   const [isPrinting, setIsPrinting] = useState(false);
   const [storageLabel, setStorageLabel] = useState('저장됨');
   const [saveErr, setSaveErr] = useState('');
   const [toast, setToast] = useState('');
 
+  const mode: StudioMode = route.page === 'design' ? 'design' : 'weekly';
+
   const pastRef = useRef<StudioDoc[]>([]);
   const futureRef = useRef<StudioDoc[]>([]);
   const lastCoalesceRef = useRef({ key: '', time: 0 });
+  const cloudSyncTimerRef = useRef<number | null>(null);
   const clipboardRef = useRef<StudioEl[]>([]);
   const docRef = useRef(doc);
   docRef.current = doc;
@@ -105,10 +142,54 @@ export default function App() {
   selectedIdsRef.current = selectedIds;
   const modeRef = useRef(mode);
   modeRef.current = mode;
+  const adminSessionRef = useRef(adminSession);
+  adminSessionRef.current = adminSession;
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const page = doc.pages[pageIdx] ?? doc.pages[0];
   const sortedBulletins = useMemo(() => sortBulletinsDesc(doc.bulletins), [doc.bulletins]);
+  const activeBulletin = useMemo(
+    () => doc.bulletins.find((b) => b.id === doc.activeBulletinId) ?? sortedBulletins[0],
+    [doc.bulletins, doc.activeBulletinId, sortedBulletins],
+  );
+
+  // Supabase Auth session bootstrap
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let alive = true;
+    getAdminSession().then((sess) => {
+      if (!alive) return;
+      setAdminSession(sess);
+      setAuthReady(true);
+    });
+    const unsub = subscribeAuth((sess) => {
+      if (!alive) return;
+      setAdminSession(sess);
+      setAuthReady(true);
+    });
+    return () => {
+      alive = false;
+      unsub();
+    };
+  }, []);
+
+  // Load cloud doc once admin is signed in (Supabase mode)
+  useEffect(() => {
+    if (!isSupabaseConfigured || !adminSession) return;
+    let alive = true;
+    setCloudStatus('syncing');
+    fetchAdminDocFromCloud(docRef.current).then((cloudDoc) => {
+      if (!alive) return;
+      if (cloudDoc) {
+        setDoc(cloudDoc);
+        scheduleSaveDoc(cloudDoc, setSaveErr);
+      }
+      setCloudStatus('synced');
+    });
+    return () => {
+      alive = false;
+    };
+  }, [adminSession]);
 
   // Hydrate separated image blobs & full state from IndexedDB on mount
   useEffect(() => {
@@ -189,28 +270,47 @@ export default function App() {
     }, 2400);
   }, []);
 
-  const commitDoc = useCallback((next: StudioDoc, coalesceKey = '') => {
-    const t0 = performance.now();
-    const now = Date.now();
-    const shouldCoalesce =
-      coalesceKey !== '' &&
-      lastCoalesceRef.current.key === coalesceKey &&
-      now - lastCoalesceRef.current.time < 900;
-
-    if (!shouldCoalesce) {
-      pastRef.current.push(docRef.current);
-      if (pastRef.current.length > 80) pastRef.current.shift();
-      futureRef.current = [];
-    }
-    lastCoalesceRef.current = { key: coalesceKey, time: now };
-
-    const stamped: StudioDoc = { ...next, updatedAt: now };
-    setDoc(stamped);
-    scheduleSaveDoc(stamped, setSaveErr);
-    recordInteractionCost(performance.now() - t0);
+  const scheduleCloudSync = useCallback((next: StudioDoc) => {
+    if (!isSupabaseConfigured || !adminSessionRef.current) return;
+    if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
+    setCloudStatus('syncing');
+    cloudSyncTimerRef.current = window.setTimeout(() => {
+      cloudSyncTimerRef.current = null;
+      void syncAdminDocToCloud(next).then((res) => {
+        setCloudStatus(res.ok ? 'synced' : 'error');
+        if (!res.ok && res.error) setSaveErr(`클라우드 동기화 오류: ${res.error}`);
+      });
+    }, 1000);
   }, []);
 
+  const commitDoc = useCallback(
+    (next: StudioDoc, coalesceKey = '') => {
+      const t0 = performance.now();
+      const now = Date.now();
+      const shouldCoalesce =
+        coalesceKey !== '' &&
+        lastCoalesceRef.current.key === coalesceKey &&
+        now - lastCoalesceRef.current.time < 900;
+
+      if (!shouldCoalesce) {
+        pastRef.current.push(docRef.current);
+        if (pastRef.current.length > 80) pastRef.current.shift();
+        futureRef.current = [];
+      }
+      lastCoalesceRef.current = { key: coalesceKey, time: now };
+
+      const stamped: StudioDoc = { ...next, updatedAt: now };
+      docRef.current = stamped;
+      setDoc(stamped);
+      scheduleSaveDoc(stamped, setSaveErr);
+      scheduleCloudSync(stamped);
+      recordInteractionCost(performance.now() - t0);
+    },
+    [scheduleCloudSync],
+  );
+
   const previewDoc = useCallback((next: StudioDoc) => {
+    docRef.current = next;
     setDoc(next);
   }, []);
 
@@ -218,6 +318,7 @@ export default function App() {
     const prev = pastRef.current.pop();
     if (!prev) return;
     futureRef.current.push(docRef.current);
+    docRef.current = prev;
     setDoc(prev);
     scheduleSaveDoc(prev, setSaveErr);
     setSelectedIds([]);
@@ -227,6 +328,7 @@ export default function App() {
     const next = futureRef.current.pop();
     if (!next) return;
     pastRef.current.push(docRef.current);
+    docRef.current = next;
     setDoc(next);
     scheduleSaveDoc(next, setSaveErr);
     setSelectedIds([]);
@@ -617,23 +719,115 @@ export default function App() {
     [commitDoc, notify],
   );
 
-  /* ---------- Weekly Bulletins Archive (Independent from pages design!) ---------- */
+  /* ---------- Weekly Bulletins Archive + Dynamic Rotations ({{vars}}) ---------- */
   const createNextWeekBulletin = useCallback(() => {
     const cur = docRef.current;
-    const nextB = buildNextWeeklyBulletin(cur.bulletins);
+    const { bulletin: nextB, nextRotations } = buildNextWeeklyBulletin(cur.bulletins, cur.rotations);
     const nextBulletins = [nextB, ...cur.bulletins];
     const nextData = composeBulletinData(cur.church, nextB);
     commitDoc({
       ...cur,
       title: `${nextB.date} 주일예배 주보`,
+      rotations: nextRotations,
       bulletins: nextBulletins,
       activeBulletinId: nextB.id,
       data: nextData,
     });
     setSelectedIds([]);
     setFitMap({});
-    notify(`${nextB.date} (${nextB.issue}) 다음 주 주보를 새로 만들었습니다. (지난 주보 보관됨)`);
+    const autoCount = nextRotations.filter((r) => r.auto && r.members.length > 0).length;
+    notify(`${nextB.date} (${nextB.issue}) 새 주보를 만들었습니다. (Auto 로테이션 ${autoCount}개 자동 순환)`);
   }, [commitDoc, notify]);
+
+  const handleChangeRotations = useCallback(
+    (nextRotations: RotationGroup[], renamed?: { oldTitle: string; newTitle: string }) => {
+      let cur = docRef.current;
+      if (renamed) {
+        cur = renameRotationVarInDoc(cur, renamed.oldTitle, renamed.newTitle);
+      }
+      const active = cur.bulletins.find((b) => b.id === cur.activeBulletinId) ?? cur.bulletins[0];
+      commitDoc(
+        {
+          ...cur,
+          rotations: nextRotations,
+          data: active ? composeBulletinData(cur.church, active) : cur.data,
+        },
+        renamed ? '' : 'rotations',
+      );
+    },
+    [commitDoc],
+  );
+
+  const handleOverrideActiveVar = useCallback(
+    (title: string, value: string) => {
+      const cur = docRef.current;
+      const key = title.trim();
+      if (!key) return;
+      const bulletins = cur.bulletins.map((b) =>
+        b.id === cur.activeBulletinId ? { ...b, vars: { ...(b.vars || {}), [key]: value }, updatedAt: Date.now() } : b,
+      );
+      const active = bulletins.find((b) => b.id === cur.activeBulletinId) ?? bulletins[0];
+      commitDoc(
+        {
+          ...cur,
+          bulletins,
+          data: composeBulletinData(cur.church, active),
+        },
+        `var-${key}`,
+      );
+    },
+    [commitDoc],
+  );
+
+  const handleSyncAllRotationsToActiveBulletin = useCallback(() => {
+    const cur = docRef.current;
+    const snap = snapshotRotationVars(cur.rotations);
+    const bulletins = cur.bulletins.map((b) =>
+      b.id === cur.activeBulletinId ? { ...b, vars: { ...(b.vars || {}), ...snap }, updatedAt: Date.now() } : b,
+    );
+    const active = bulletins.find((b) => b.id === cur.activeBulletinId) ?? bulletins[0];
+    commitDoc({
+      ...cur,
+      bulletins,
+      data: composeBulletinData(cur.church, active),
+    });
+    notify('현재 로테이션 활성값을 이번 주 주보에 모두 반영했습니다.');
+  }, [commitDoc, notify]);
+
+  const handleChangeChurch = useCallback(
+    (nextChurch: ChurchInfoData) => {
+      const cur = docRef.current;
+      const active = cur.bulletins.find((b) => b.id === cur.activeBulletinId) ?? cur.bulletins[0];
+      commitDoc(
+        {
+          ...cur,
+          church: nextChurch,
+          data: active ? composeBulletinData(nextChurch, active) : cur.data,
+        },
+        'church-info',
+      );
+    },
+    [commitDoc],
+  );
+
+  const handleSetBulletinStatus = useCallback(
+    (bulletinId: string, status: BulletinStatus) => {
+      const cur = docRef.current;
+      const now = Date.now();
+      const bulletins = cur.bulletins.map((b) =>
+        b.id === bulletinId
+          ? { ...b, status, publishedAt: status === 'published' ? b.publishedAt || now : undefined, updatedAt: now }
+          : b,
+      );
+      const active = bulletins.find((b) => b.id === cur.activeBulletinId) ?? bulletins[0];
+      commitDoc({
+        ...cur,
+        bulletins,
+        data: composeBulletinData(cur.church, active),
+      });
+    },
+    [commitDoc],
+  );
 
   const selectBulletin = useCallback(
     (id: string) => {
@@ -647,6 +841,7 @@ export default function App() {
         data: composeBulletinData(cur.church, target),
         updatedAt: Date.now(),
       };
+      docRef.current = next;
       setDoc(next);
       scheduleSaveDoc(next, setSaveErr);
       setSelectedIds([]);
@@ -767,12 +962,15 @@ export default function App() {
     requestAnimationFrame(() => recordInteractionCost(performance.now() - t0));
   }, []);
 
-  const switchMode = useCallback((nextMode: StudioMode) => {
-    setMode(nextMode);
-    setSelectedIds([]);
-    setShowMobileMenu(false);
-    setMobilePane(nextMode === 'weekly' ? 'panel' : 'canvas');
-  }, []);
+  const switchMode = useCallback(
+    (nextMode: StudioMode) => {
+      setSelectedIds([]);
+      setShowMobileMenu(false);
+      setMobilePane(nextMode === 'weekly' ? 'panel' : 'canvas');
+      navigate({ page: nextMode === 'design' ? 'design' : 'admin' });
+    },
+    [navigate],
+  );
 
   const exportProjectJson = () => {
     const blob = new Blob([JSON.stringify(docRef.current, null, 2)], { type: 'application/json' });
@@ -848,8 +1046,7 @@ export default function App() {
       if (e.key === 'Escape') {
         setSelectedIds([]);
         setShowContentDrawer(false);
-        setShowMobilePreview(false);
-        setShowPrintProof(false);
+        setShowMobileMenu(false);
         setPendingTemplate(null);
         return;
       }
@@ -925,6 +1122,7 @@ export default function App() {
   ]);
 
   const isWeekly = mode === 'weekly';
+  const isCanvasRoute = route.page === 'admin' || route.page === 'design';
   const pageOverCount = useMemo(
     () => page.elements.filter((e) => !e.hidden && fitMap[e.id]?.over).length,
     [page.elements, fitMap],
@@ -933,6 +1131,33 @@ export default function App() {
     () => page.elements.filter((e) => !e.hidden && !fitMap[e.id]?.over && (fitMap[e.id]?.scale ?? 1) < 0.985).length,
     [page.elements, fitMap],
   );
+
+  // 1. Public Church Member Viewer (/view, /view/:yyyymmdd) — standalone, zero editor chrome
+  if (route.page === 'viewer') {
+    return <PublicViewerPage slug={route.slug} localDoc={doc} onNavigate={navigate} />;
+  }
+
+  // 2. Admin Login (/admin/login or Supabase Auth Guard)
+  if (route.page === 'login' || (isSupabaseConfigured && authReady && !adminSession)) {
+    return (
+      <AdminLoginPage
+        onLoggedIn={() => {
+          void getAdminSession().then(setAdminSession);
+        }}
+        onNavigate={navigate}
+      />
+    );
+  }
+
+  if (isSupabaseConfigured && !authReady) {
+    return (
+      <div className="login-shell">
+        <div className="pv-loading">관리자 인증을 확인하는 중입니다…</div>
+      </div>
+    );
+  }
+
+  const activeSlug = activeBulletin?.slug || formatSlugFromDate(doc.data.date);
 
   return (
     <>
@@ -945,111 +1170,161 @@ export default function App() {
             </div>
             <div className="tb-sep" />
 
-            <div className="mode-switch" role="tablist" aria-label="작업 모드">
+            <div className="mode-switch" role="tablist" aria-label="관리자 페이지">
               <button
                 type="button"
                 role="tab"
-                aria-selected={isWeekly}
-                className={isWeekly ? 'active' : ''}
+                aria-selected={route.page === 'admin'}
+                className={route.page === 'admin' ? 'active' : ''}
                 onClick={() => switchMode('weekly')}
               >
-                <span className="mode-lbl-full">글자만 수정</span>
-                <span className="mode-lbl-short">글자</span>
+                <span className="mode-lbl-full">주보 작성</span>
+                <span className="mode-lbl-short">작성</span>
               </button>
               <button
                 type="button"
                 role="tab"
-                aria-selected={!isWeekly}
-                className={!isWeekly ? 'active' : ''}
-                onClick={() => switchMode('design')}
+                aria-selected={route.page === 'data'}
+                className={route.page === 'data' ? 'active' : ''}
+                onClick={() => {
+                  setShowMobileMenu(false);
+                  navigate({ page: 'data' });
+                }}
               >
-                <span className="mode-lbl-full">시즌 디자인 편집</span>
-                <span className="mode-lbl-short">디자인</span>
+                <span className="mode-lbl-full">데이터 관리</span>
+                <span className="mode-lbl-short">데이터</span>
               </button>
-            </div>
-
-            {/* Always-accessible weekly bulletin selector (newest-first) + Next Week */}
-            <div className="tb-bulletin-pick">
-              <select
-                value={doc.activeBulletinId}
-                onChange={(e) => selectBulletin(e.target.value)}
-                aria-label="상단 주보 선택"
-              >
-                {sortedBulletins.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.date} ({b.issue})
-                  </option>
-                ))}
-              </select>
               <button
                 type="button"
-                className="tb-next-mini"
-                onClick={createNextWeekBulletin}
-                title="가장 최근 주보를 복사해 다음 주(+7일) 주보 만들기"
+                role="tab"
+                aria-selected={route.page === 'design'}
+                className={route.page === 'design' ? 'active' : ''}
+                onClick={() => switchMode('design')}
               >
-                +다음주
+                <span className="mode-lbl-full">시즌 디자인</span>
+                <span className="mode-lbl-short">디자인</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={route.page === 'print'}
+                className={route.page === 'print' ? 'active' : ''}
+                onClick={() => {
+                  setShowMobileMenu(false);
+                  navigate({ page: 'print', slug: activeSlug });
+                }}
+              >
+                <span className="mode-lbl-full">인쇄·발행</span>
+                <span className="mode-lbl-short">인쇄</span>
               </button>
             </div>
 
-            <div className="tb-undo">
-              <button type="button" onClick={undo} disabled={!pastRef.current.length} title="실행 취소 (Ctrl+Z)">
-                <UiIcon.Undo />
-              </button>
-              <button type="button" onClick={redo} disabled={!futureRef.current.length} title="다시 실행 (Ctrl+Shift+Z)">
-                <UiIcon.Redo />
-              </button>
-            </div>
-          </div>
-
-          <div className="tb-center">
-            <button
-              type="button"
-              className={`tb-toggle${showFolds ? ' active' : ''}`}
-              onClick={() => setShowFolds((v) => !v)}
-            >
-              접는 선
-            </button>
-            <button
-              type="button"
-              className={`tb-toggle${showSafe ? ' active' : ''}`}
-              onClick={() => setShowSafe((v) => !v)}
-            >
-              안전선
-            </button>
-            {!isWeekly && (
+            {isCanvasRoute && (
               <>
-                <button
-                  type="button"
-                  className={`tb-toggle${snapEnabled ? ' active' : ''}`}
-                  title="이동·크기 조절 시 중앙선·접는 선·다른 요소에 자석처럼 맞춤 (Alt로 임시 해제)"
-                  onClick={() => setSnapEnabled((v) => !v)}
-                >
-                  자석 스냅
-                </button>
-                <button
-                  type="button"
-                  className={`tb-toggle${showGrid ? ' active' : ''}`}
-                  onClick={() => setShowGrid((v) => !v)}
-                >
-                  격자
-                </button>
+                {/* Always-accessible weekly bulletin selector (newest-first) + Next Week */}
+                <div className="tb-bulletin-pick">
+                  <select
+                    value={doc.activeBulletinId}
+                    onChange={(e) => selectBulletin(e.target.value)}
+                    aria-label="상단 주보 선택"
+                  >
+                    {sortedBulletins.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.date} ({b.issue})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="tb-next-mini"
+                    onClick={createNextWeekBulletin}
+                    title="가장 최근 주보를 복사해 다음 주(+7일) 주보 만들기 (Auto 로테이션 자동 순환)"
+                  >
+                    +다음주
+                  </button>
+                </div>
+
+                <div className="tb-undo">
+                  <button type="button" onClick={undo} disabled={!pastRef.current.length} title="실행 취소 (Ctrl+Z)">
+                    <UiIcon.Undo />
+                  </button>
+                  <button type="button" onClick={redo} disabled={!futureRef.current.length} title="다시 실행 (Ctrl+Shift+Z)">
+                    <UiIcon.Redo />
+                  </button>
+                </div>
               </>
             )}
           </div>
 
+          {isCanvasRoute && (
+            <div className="tb-center">
+              <button
+                type="button"
+                className={`tb-toggle${showFolds ? ' active' : ''}`}
+                onClick={() => setShowFolds((v) => !v)}
+              >
+                접는 선
+              </button>
+              <button
+                type="button"
+                className={`tb-toggle${showSafe ? ' active' : ''}`}
+                onClick={() => setShowSafe((v) => !v)}
+              >
+                안전선
+              </button>
+              {!isWeekly && (
+                <>
+                  <button
+                    type="button"
+                    className={`tb-toggle${snapEnabled ? ' active' : ''}`}
+                    title="이동·크기 조절 시 중앙선·접는 선·다른 요소에 자석처럼 맞춤 (Alt로 임시 해제)"
+                    onClick={() => setSnapEnabled((v) => !v)}
+                  >
+                    자석 스냅
+                  </button>
+                  <button
+                    type="button"
+                    className={`tb-toggle${showGrid ? ' active' : ''}`}
+                    onClick={() => setShowGrid((v) => !v)}
+                  >
+                    격자
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+
           <div className="tb-right">
-            <span className="storage-pill tb-desktop-only" title="IndexedDB 이미지 분리 저장 + 자동 디바운스 저장 용량">
-              저장 {storageLabel}
+            <span
+              className="storage-pill tb-desktop-only"
+              title={
+                isSupabaseConfigured
+                  ? `Supabase 클라우드 상태: ${cloudStatus} · 로컬 ${storageLabel}`
+                  : 'IndexedDB 이미지 분리 저장 + 자동 디바운스 저장 용량'
+              }
+            >
+              {isSupabaseConfigured
+                ? cloudStatus === 'syncing'
+                  ? '동기화…'
+                  : cloudStatus === 'error'
+                    ? '동기화 오류'
+                    : `클라우드 · ${storageLabel}`
+                : `저장 ${storageLabel}`}
             </span>
-            {!isWeekly && (
+            {route.page === 'design' && (
               <button type="button" className="tb-btn soft tb-desktop-only" onClick={handleOpenContentDrawer}>
                 <UiIcon.EditDoc />
                 <span>주보 내용</span>
               </button>
             )}
-            <button type="button" className="tb-btn" onClick={() => setShowMobilePreview(true)}>
+            <button
+              type="button"
+              className="tb-btn"
+              onClick={() => navigate({ page: 'viewer', slug: activeSlug })}
+              title={`교인용 주보 뷰어 열기 (/view/${activeSlug})`}
+            >
               <UiIcon.Phone />
-              <span>모바일</span>
+              <span>뷰어</span>
             </button>
             <button type="button" className="tb-btn tb-desktop-only" onClick={exportProjectJson} title="JSON 파일로 백업">
               <UiIcon.Download />
@@ -1074,11 +1349,27 @@ export default function App() {
                 e.target.value = '';
               }}
             />
-            <button type="button" className="tb-btn primary" onClick={() => setShowPrintProof(true)}>
-              <UiIcon.Print />
-              <span className="mode-lbl-full">A4 인쇄</span>
-              <span className="mode-lbl-short">인쇄</span>
-            </button>
+            {isSupabaseConfigured && adminSession && (
+              <button
+                type="button"
+                className="tb-btn tb-desktop-only"
+                onClick={() => {
+                  void signOutAdmin().then(() => navigate({ page: 'login' }));
+                }}
+              >
+                로그아웃
+              </button>
+            )}
+            {route.page !== 'print' && (
+              <button
+                type="button"
+                className="tb-btn primary tb-desktop-only"
+                onClick={() => navigate({ page: 'print', slug: activeSlug })}
+              >
+                <UiIcon.Print />
+                <span>A4 인쇄</span>
+              </button>
+            )}
             <button
               type="button"
               className={`tb-btn tb-mobile-more${showMobileMenu ? ' active' : ''}`}
@@ -1093,157 +1384,186 @@ export default function App() {
 
         {saveErr && <div className="global-warn">{saveErr}</div>}
 
-        <div className={`studio-main${isWeekly ? ' mode-weekly' : ''}`} data-mobile-pane={mobilePane}>
-          {isWeekly ? (
-            <WeeklyQuickEditor
-              data={doc.data}
-              page={page}
-              pageIdx={pageIdx}
-              foldWidths={doc.foldWidths}
-              fitMap={fitMap}
-              activeTab={weeklyTab}
-              onTabChange={setWeeklyTab}
-              onChangeData={updateBulletinData}
-              onCommitTextEl={handleCommitTextElement}
-              onTogglePinEl={handleTogglePinEl}
-              onHighlightEl={handleHighlightEl}
-              bulletins={doc.bulletins}
-              activeBulletinId={doc.activeBulletinId}
-              onSelectBulletin={selectBulletin}
-              onCreateNextWeek={createNextWeekBulletin}
-              onDeleteBulletin={deleteBulletin}
-              onSwitchToDesign={() => switchMode('design')}
-            />
-          ) : (
-            <LeftStudioPanel
-              tab={leftTab}
-              onTabChange={setLeftTab}
-              doc={doc}
-              page={page}
-              selectedIds={selectedIds}
-              fitMap={fitMap}
-              onApplyTemplate={requestApplyTemplate}
-              onSwapPalette={handleSwapPalette}
-              onSaveCustomTemplate={saveCustomTemplate}
-              onApplyCustomTemplate={requestApplyCustomTemplate}
-              onDeleteCustomTemplate={deleteCustomTemplate}
-              onAddElement={addElement}
-              onUploadAsset={addUploadAsset}
-              onRemoveAsset={removeUploadAsset}
-              onSetPageBgImage={handleSetPageBgImage}
-              onSelect={setSelectedIds}
-              onPatchElement={patchElementById}
-              onReorderLayer={reorderLayerById}
-              onOpenContentDrawer={handleOpenContentDrawer}
-            />
-          )}
-
-          <StudioCanvas
-            doc={doc}
-            page={page}
-            pageIdx={pageIdx}
-            selectedIds={selectedIds}
-            onSelect={setSelectedIds}
-            onChangeElements={updateCurrentPageElements}
-            onDuplicate={duplicateSelected}
-            onDelete={deleteSelected}
-            onOrder={reorderSelected}
-            onGroup={groupSelected}
-            onUngroup={ungroupSelected}
-            onCopy={handleCopy}
-            onPaste={handlePaste}
-            onToggleLock={toggleLockSelected}
-            onSwitchPage={handleSwitchPage}
-            showFolds={showFolds}
-            showSafe={showSafe}
-            showGrid={!isWeekly && showGrid}
-            snapEnabled={snapEnabled}
-            zoom={zoom}
-            onZoomChange={setZoom}
-            fitMap={fitMap}
-            onFitChange={handleFitChange}
-            weeklyMode={isWeekly}
-            onWeeklyPickElement={handleWeeklyPickElement}
-            onCommitTextElement={handleCommitTextElement}
+        {route.page === 'data' ? (
+          <DataManagementPage
+            rotations={doc.rotations}
+            church={doc.church}
+            onChangeRotations={handleChangeRotations}
+            onSyncRotationToActiveBulletin={handleOverrideActiveVar}
+            onSyncAllRotationsToActiveBulletin={handleSyncAllRotationsToActiveBulletin}
+            onChangeChurch={handleChangeChurch}
+            onNotify={notify}
           />
+        ) : route.page === 'print' ? (
+          <PrintPage
+            slug={route.slug}
+            doc={doc}
+            onPatchDoc={patchDoc}
+            onSetBulletinStatus={handleSetBulletinStatus}
+            onSelectBulletin={selectBulletin}
+            onPrintNow={triggerPrint}
+            onNavigate={navigate}
+            onNotify={notify}
+          />
+        ) : (
+          <>
+            <div className={`studio-main${isWeekly ? ' mode-weekly' : ''}`} data-mobile-pane={mobilePane}>
+              {isWeekly ? (
+                <WeeklyQuickEditor
+                  data={doc.data}
+                  page={page}
+                  pageIdx={pageIdx}
+                  foldWidths={doc.foldWidths}
+                  fitMap={fitMap}
+                  activeTab={weeklyTab}
+                  onTabChange={setWeeklyTab}
+                  onChangeData={updateBulletinData}
+                  onCommitTextEl={handleCommitTextElement}
+                  onTogglePinEl={handleTogglePinEl}
+                  onHighlightEl={handleHighlightEl}
+                  rotations={doc.rotations}
+                  activeVars={activeBulletin?.vars ?? {}}
+                  onOverrideVar={handleOverrideActiveVar}
+                  onOpenDataPage={() => navigate({ page: 'data' })}
+                  bulletins={doc.bulletins}
+                  activeBulletinId={doc.activeBulletinId}
+                  onSelectBulletin={selectBulletin}
+                  onCreateNextWeek={createNextWeekBulletin}
+                  onDeleteBulletin={deleteBulletin}
+                  onSwitchToDesign={() => switchMode('design')}
+                />
+              ) : (
+                <LeftStudioPanel
+                  tab={leftTab}
+                  onTabChange={setLeftTab}
+                  doc={doc}
+                  page={page}
+                  selectedIds={selectedIds}
+                  fitMap={fitMap}
+                  onApplyTemplate={requestApplyTemplate}
+                  onSwapPalette={handleSwapPalette}
+                  onSaveCustomTemplate={saveCustomTemplate}
+                  onApplyCustomTemplate={requestApplyCustomTemplate}
+                  onDeleteCustomTemplate={deleteCustomTemplate}
+                  onAddElement={addElement}
+                  onUploadAsset={addUploadAsset}
+                  onRemoveAsset={removeUploadAsset}
+                  onSetPageBgImage={handleSetPageBgImage}
+                  onSelect={setSelectedIds}
+                  onPatchElement={patchElementById}
+                  onReorderLayer={reorderLayerById}
+                  onOpenContentDrawer={handleOpenContentDrawer}
+                />
+              )}
 
-          {!isWeekly && (
-            <RightInspector
-              doc={doc}
-              page={page}
-              selectedEls={selectedEls}
-              onPatchEl={patchSelectedEl}
-              onPatchPage={patchPage}
-              onPatchDoc={patchDoc}
-              onAlign={alignSelected}
-              onDistribute={distributeSelected}
-              onGroup={groupSelected}
-              onUngroup={ungroupSelected}
-              onDuplicate={() => duplicateSelected()}
-              onDelete={deleteSelected}
-              onOrder={reorderSelected}
-              onOpenContentDrawer={handleOpenContentDrawer}
-            />
-          )}
-        </div>
+              <StudioCanvas
+                doc={doc}
+                page={page}
+                pageIdx={pageIdx}
+                selectedIds={selectedIds}
+                onSelect={setSelectedIds}
+                onChangeElements={updateCurrentPageElements}
+                onDuplicate={duplicateSelected}
+                onDelete={deleteSelected}
+                onOrder={reorderSelected}
+                onGroup={groupSelected}
+                onUngroup={ungroupSelected}
+                onCopy={handleCopy}
+                onPaste={handlePaste}
+                onToggleLock={toggleLockSelected}
+                onSwitchPage={handleSwitchPage}
+                showFolds={showFolds}
+                showSafe={showSafe}
+                showGrid={!isWeekly && showGrid}
+                snapEnabled={snapEnabled}
+                zoom={zoom}
+                onZoomChange={setZoom}
+                fitMap={fitMap}
+                onFitChange={handleFitChange}
+                weeklyMode={isWeekly}
+                onWeeklyPickElement={handleWeeklyPickElement}
+                onCommitTextElement={handleCommitTextElement}
+              />
 
-        {/* Mobile Bottom Navigation Bar (<= 900px) */}
-        <nav className="mobile-bottom-nav" aria-label="모바일 화면 전환">
-          {isWeekly ? (
-            <>
-              <button
-                type="button"
-                className={mobilePane === 'panel' ? 'active' : ''}
-                onClick={() => setMobilePane('panel')}
-              >
-                <UiIcon.EditDoc />
-                <span>글자 수정</span>
-              </button>
-              <button
-                type="button"
-                className={mobilePane === 'canvas' ? 'active' : ''}
-                onClick={() => setMobilePane('canvas')}
-              >
-                <UiIcon.Layers />
-                <span>주보 미리보기</span>
-                {pageOverCount > 0 ? (
-                  <em className="mb-badge over">{pageOverCount}</em>
-                ) : pageShrunkCount > 0 ? (
-                  <em className="mb-badge shrunk">{pageShrunkCount}</em>
-                ) : null}
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className={mobilePane === 'panel' ? 'active' : ''}
-                onClick={() => setMobilePane('panel')}
-              >
-                <UiIcon.Template />
-                <span>추가·템플릿</span>
-              </button>
-              <button
-                type="button"
-                className={mobilePane === 'canvas' ? 'active' : ''}
-                onClick={() => setMobilePane('canvas')}
-              >
-                <UiIcon.Layers />
-                <span>캔버스</span>
-                {pageOverCount > 0 && <em className="mb-badge over">{pageOverCount}</em>}
-              </button>
-              <button
-                type="button"
-                className={mobilePane === 'inspector' ? 'active' : ''}
-                onClick={() => setMobilePane('inspector')}
-              >
-                <UiIcon.Shapes />
-                <span>속성</span>
-                {selectedIds.length > 0 && <em className="mb-badge sel">{selectedIds.length}</em>}
-              </button>
-            </>
-          )}
-        </nav>
+              {!isWeekly && (
+                <RightInspector
+                  doc={doc}
+                  page={page}
+                  selectedEls={selectedEls}
+                  onPatchEl={patchSelectedEl}
+                  onPatchPage={patchPage}
+                  onPatchDoc={patchDoc}
+                  onAlign={alignSelected}
+                  onDistribute={distributeSelected}
+                  onGroup={groupSelected}
+                  onUngroup={ungroupSelected}
+                  onDuplicate={() => duplicateSelected()}
+                  onDelete={deleteSelected}
+                  onOrder={reorderSelected}
+                  onOpenContentDrawer={handleOpenContentDrawer}
+                />
+              )}
+            </div>
+
+            {/* Mobile Bottom Navigation Bar (<= 900px) */}
+            <nav className="mobile-bottom-nav" aria-label="모바일 화면 전환">
+              {isWeekly ? (
+                <>
+                  <button
+                    type="button"
+                    className={mobilePane === 'panel' ? 'active' : ''}
+                    onClick={() => setMobilePane('panel')}
+                  >
+                    <UiIcon.EditDoc />
+                    <span>글자 수정</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={mobilePane === 'canvas' ? 'active' : ''}
+                    onClick={() => setMobilePane('canvas')}
+                  >
+                    <UiIcon.Layers />
+                    <span>주보 미리보기</span>
+                    {pageOverCount > 0 ? (
+                      <em className="mb-badge over">{pageOverCount}</em>
+                    ) : pageShrunkCount > 0 ? (
+                      <em className="mb-badge shrunk">{pageShrunkCount}</em>
+                    ) : null}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className={mobilePane === 'panel' ? 'active' : ''}
+                    onClick={() => setMobilePane('panel')}
+                  >
+                    <UiIcon.Template />
+                    <span>추가·템플릿</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={mobilePane === 'canvas' ? 'active' : ''}
+                    onClick={() => setMobilePane('canvas')}
+                  >
+                    <UiIcon.Layers />
+                    <span>캔버스</span>
+                    {pageOverCount > 0 && <em className="mb-badge over">{pageOverCount}</em>}
+                  </button>
+                  <button
+                    type="button"
+                    className={mobilePane === 'inspector' ? 'active' : ''}
+                    onClick={() => setMobilePane('inspector')}
+                  >
+                    <UiIcon.Shapes />
+                    <span>속성</span>
+                    {selectedIds.length > 0 && <em className="mb-badge sel">{selectedIds.length}</em>}
+                  </button>
+                </>
+              )}
+            </nav>
+          </>
+        )}
 
         {/* Mobile Overflow Menu Sheet */}
         {showMobileMenu && (
@@ -1284,70 +1604,72 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="mm-section">
-                <label className="mm-label">편집 · 안내선</label>
-                <div className="mm-grid">
-                  <button
-                    type="button"
-                    className="tb-toggle"
-                    disabled={!pastRef.current.length}
-                    onClick={() => {
-                      undo();
-                      setShowMobileMenu(false);
-                    }}
-                  >
-                    실행 취소
-                  </button>
-                  <button
-                    type="button"
-                    className="tb-toggle"
-                    disabled={!futureRef.current.length}
-                    onClick={() => {
-                      redo();
-                      setShowMobileMenu(false);
-                    }}
-                  >
-                    다시 실행
-                  </button>
-                  <button
-                    type="button"
-                    className={`tb-toggle${showFolds ? ' active' : ''}`}
-                    onClick={() => setShowFolds((v) => !v)}
-                  >
-                    접는 선
-                  </button>
-                  <button
-                    type="button"
-                    className={`tb-toggle${showSafe ? ' active' : ''}`}
-                    onClick={() => setShowSafe((v) => !v)}
-                  >
-                    안전선
-                  </button>
-                  {!isWeekly && (
-                    <>
-                      <button
-                        type="button"
-                        className={`tb-toggle${snapEnabled ? ' active' : ''}`}
-                        onClick={() => setSnapEnabled((v) => !v)}
-                      >
-                        자석 스냅
-                      </button>
-                      <button
-                        type="button"
-                        className={`tb-toggle${showGrid ? ' active' : ''}`}
-                        onClick={() => setShowGrid((v) => !v)}
-                      >
-                        격자
-                      </button>
-                    </>
-                  )}
+              {isCanvasRoute && (
+                <div className="mm-section">
+                  <label className="mm-label">편집 · 안내선</label>
+                  <div className="mm-grid">
+                    <button
+                      type="button"
+                      className="tb-toggle"
+                      disabled={!pastRef.current.length}
+                      onClick={() => {
+                        undo();
+                        setShowMobileMenu(false);
+                      }}
+                    >
+                      실행 취소
+                    </button>
+                    <button
+                      type="button"
+                      className="tb-toggle"
+                      disabled={!futureRef.current.length}
+                      onClick={() => {
+                        redo();
+                        setShowMobileMenu(false);
+                      }}
+                    >
+                      다시 실행
+                    </button>
+                    <button
+                      type="button"
+                      className={`tb-toggle${showFolds ? ' active' : ''}`}
+                      onClick={() => setShowFolds((v) => !v)}
+                    >
+                      접는 선
+                    </button>
+                    <button
+                      type="button"
+                      className={`tb-toggle${showSafe ? ' active' : ''}`}
+                      onClick={() => setShowSafe((v) => !v)}
+                    >
+                      안전선
+                    </button>
+                    {!isWeekly && (
+                      <>
+                        <button
+                          type="button"
+                          className={`tb-toggle${snapEnabled ? ' active' : ''}`}
+                          onClick={() => setSnapEnabled((v) => !v)}
+                        >
+                          자석 스냅
+                        </button>
+                        <button
+                          type="button"
+                          className={`tb-toggle${showGrid ? ' active' : ''}`}
+                          onClick={() => setShowGrid((v) => !v)}
+                        >
+                          격자
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <div className="mm-section">
-                <label className="mm-label">파일 백업 · 내용</label>
+                <label className="mm-label">파일 백업 · 이동</label>
                 <div className="mm-grid">
-                  {!isWeekly && (
+                  {route.page === 'design' && (
                     <button
                       type="button"
                       className="tb-btn soft"
@@ -1381,6 +1703,18 @@ export default function App() {
                   >
                     <span>JSON 불러오기</span>
                   </button>
+                  {isSupabaseConfigured && adminSession && (
+                    <button
+                      type="button"
+                      className="tb-btn"
+                      onClick={() => {
+                        setShowMobileMenu(false);
+                        void signOutAdmin().then(() => navigate({ page: 'login' }));
+                      }}
+                    >
+                      <span>로그아웃</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1397,22 +1731,6 @@ export default function App() {
             onChange={updateBulletinData}
             onCreateNextWeek={createNextWeekBulletin}
             onClose={() => setShowContentDrawer(false)}
-          />
-        )}
-
-        {showMobilePreview && (
-          <MobilePreviewModal doc={doc} onClose={() => setShowMobilePreview(false)} />
-        )}
-
-        {showPrintProof && (
-          <PrintProofModal
-            doc={doc}
-            onPatchDoc={patchDoc}
-            onPrintNow={() => {
-              setShowPrintProof(false);
-              triggerPrint();
-            }}
-            onClose={() => setShowPrintProof(false)}
           />
         )}
 

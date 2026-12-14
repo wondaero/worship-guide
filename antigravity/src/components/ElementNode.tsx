@@ -1,8 +1,9 @@
-import { memo, useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, type CSSProperties } from 'react';
 import { ChurchIcon } from '../icons';
 import { isRenderableImage } from '../idb';
 import { clearFitCache, computeAutoFit, ensureFontLoaded } from '../perf';
 import { fontCss, type BulletinData, type FitStatus, type StudioEl } from '../types';
+import { buildVarMap, resolveVars } from '../vars';
 import { DataBlockView, QrCodeImg } from './DataRenderer';
 
 const VALIGN: Record<StudioEl['valign'], string> = {
@@ -45,7 +46,10 @@ export const ElementNode = memo(function ElementNode({
     }
   }, [isEditing]);
 
-  const resolvedText = el.type === 'text' && el.dataField ? data[el.dataField] : el.text;
+  const rawText = el.type === 'text' && el.dataField ? data[el.dataField] : el.text;
+  const varMap = useMemo(() => buildVarMap(data), [data]);
+  const displayText = useMemo(() => (el.type === 'text' ? resolveVars(rawText, varMap) : ''), [el.type, rawText, varMap]);
+  const varsSig = useMemo(() => JSON.stringify(data.vars ?? {}), [data.vars]);
   const minScale = el.minScale ?? 0.66;
 
   // O(log N) binary-search auto-fit + document.fonts.ready + ResizeObserver (skipped mid-drag)
@@ -59,7 +63,7 @@ export const ElementNode = memo(function ElementNode({
     let alive = true;
     const contentSig =
       el.type === 'text'
-        ? resolvedText
+        ? displayText
         : [
             el.dataKind,
             data.date,
@@ -75,6 +79,7 @@ export const ElementNode = memo(function ElementNode({
             data.cleaning.length,
             data.accounts.length,
             data.vision.goals.length,
+            varsSig,
           ].join('|');
 
     const measureNow = (bypassCache = false) => {
@@ -127,7 +132,8 @@ export const ElementNode = memo(function ElementNode({
     el.letterSpacing,
     el.padX,
     el.padY,
-    resolvedText,
+    displayText,
+    varsSig,
     el.dataKind,
     el.autoFit,
     minScale,
@@ -260,7 +266,7 @@ export const ElementNode = memo(function ElementNode({
               ref={textareaRef}
               className="st-inline-editor"
               style={textCss}
-              value={resolvedText}
+              value={rawText}
               onPointerDown={(e) => e.stopPropagation()}
               onChange={(e) => onCommitText?.(el.id, e.target.value)}
               onBlur={() => onStopEdit?.()}
@@ -273,7 +279,7 @@ export const ElementNode = memo(function ElementNode({
             />
           ) : (
             <div ref={innerRef} className="st-text-inner" style={textCss}>
-              {resolvedText || ' '}
+              {displayText || ' '}
             </div>
           )}
         </div>

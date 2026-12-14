@@ -1,5 +1,3 @@
-# main에 올라오면 저장소에 커밋된 빌드 결과(index.html, assets/)를 GitHub Pages에 그대로 배포한다.
-# 빌드는 하지 않는다(로컬에서 npm run build 후 커밋). 브랜치 자동 배포가 빠지는 경우를 막기 위한 용도.
 name: Deploy Pages
 
 on:
@@ -28,22 +26,16 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: |
-            antigravity/package-lock.json
-            claude-studio/package-lock.json
+          cache-dependency-path: antigravity/package-lock.json
       - name: Build Antigravity Studio
         working-directory: antigravity
         run: npm ci && npm run build
-      - name: Build Claude Studio
-        working-directory: claude-studio
-        run: npm ci && npm run build
       - name: Collect site files
         run: |
-          mkdir -p _site/antigravity _site/claude-studio
-          cp -r index.html assets .nojekyll _site/
+          mkdir -p _site/antigravity
+          cp -r antigravity/dist/. _site/
           cp -r antigravity/dist/. _site/antigravity/
-          cp -r codex-bulletin-studio _site/
-          cp -r claude-studio/dist/. _site/claude-studio/
+          touch _site/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

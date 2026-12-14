@@ -1,7 +1,8 @@
-import { memo, useEffect, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { getCachedQr, loadQrDataUrl } from '../perf';
 import { dotDate } from '../store';
 import { fontCss, type BulletinData, type StudioEl } from '../types';
+import { resolveBulletinDataVars } from '../vars';
 
 export const QrCodeImg = memo(function QrCodeImg({
   url,
@@ -33,7 +34,8 @@ export const QrCodeImg = memo(function QrCodeImg({
   return <img src={src} alt="QR" className="qr-img" draggable={false} decoding="async" />;
 });
 
-export const DataBlockView = memo(function DataBlockView({ el, data }: { el: StudioEl; data: BulletinData }) {
+export const DataBlockView = memo(function DataBlockView({ el, data: rawData }: { el: StudioEl; data: BulletinData }) {
+  const data = useMemo(() => resolveBulletinDataVars(rawData), [rawData]);
   const accent = el.accentColor || '#6f7548';
   const accent2 = el.accent2Color || '#a87d6f';
   const soft = el.softColor || '#f0ebe0';

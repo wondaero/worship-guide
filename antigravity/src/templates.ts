@@ -7,6 +7,7 @@ import {
   SHEET_W,
 } from './store';
 import type { BulletinData, StudioDoc, StudioEl, StudioPage } from './types';
+import { createDefaultRotations, formatSlugFromDate, snapshotRotationVars } from './vars';
 
 export interface TemplatePreset {
   id: string;
@@ -763,13 +764,21 @@ export function swapSeasonPalette(doc: StudioDoc, targetTemplateId: string): Stu
 }
 
 export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
-  const data = defaultBulletinData();
+  const baseData = defaultBulletinData();
+  const rotations = createDefaultRotations();
+  const vars = snapshotRotationVars(rotations);
+  const data: BulletinData = { ...baseData, vars };
   const tpl = TEMPLATES.find((t) => t.id === templateId) ?? TEMPLATES[0];
   const { pages, palette } = tpl.build(data);
   const now = Date.now();
   const firstId = 'b-1';
   const church = extractChurchInfo(data);
-  const firstBulletin = extractWeeklyBulletin(data, firstId, now);
+  const firstBulletin = extractWeeklyBulletin(data, firstId, now, {
+    slug: formatSlugFromDate(data.date),
+    status: 'published',
+    vars,
+    publishedAt: now,
+  });
   return {
     version: 1,
     title: `${data.date} 주일예배 주보`,
@@ -782,6 +791,7 @@ export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
     palette,
     pages,
     church,
+    rotations,
     bulletins: [firstBulletin],
     activeBulletinId: firstId,
     data,

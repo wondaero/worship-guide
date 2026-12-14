@@ -197,11 +197,32 @@ export interface ChurchInfoData {
   };
 }
 
+/** 동적 로테이션 기준 항목 ({{title}} 변수 소스) */
+export interface RotationGroup {
+  id: string;
+  /** 변수명 (예: "대표기도", "헌금위원", "본당청소") — 공백 제거 후 고유값 */
+  title: string;
+  /** 순환 명단 (예: ["홍OO 집사", "김OO 집사", "이OO 권사"]) */
+  members: string[];
+  /** 현재 활성화된 명단 인덱스 (0-based) */
+  activeIndex: number;
+  /** true: 다음 주 생성 시 +1 자동 이동, false: 현재 사람 고정 */
+  auto: boolean;
+}
+
+export type BulletinStatus = 'draft' | 'published';
+
 /** 매주 따로 보관되는 주차별 주보 내용 */
 export interface WeeklyBulletin {
   id: string;
+  /** 교인 뷰어 URL ID (예: 20250701, 같은 날 복수 주보는 20250701-2) */
+  slug: string;
   date: string; // YYYY-MM-DD
   issue: string; // 예: 2026-50, 제 50호 등 형식 무관
+  /** 임시저장(draft) vs 교인 공개(published) */
+  status: BulletinStatus;
+  /** 이 주보 생성/편집 시점에 박제된 {{변수}} 스냅샷 (히스토리 오염 방지) */
+  vars: Record<string, string>;
   sermon: {
     series: string;
     title: string;
@@ -216,11 +237,15 @@ export interface WeeklyBulletin {
     title: string;
     body: string;
   };
+  publishedAt?: number;
   updatedAt: number;
 }
 
 /** 렌더링/편집용 통합 뷰 (church 고정 정보 + 현재 주보 내용) */
-export type BulletinData = ChurchInfoData & Omit<WeeklyBulletin, 'id' | 'updatedAt'>;
+export type BulletinData = ChurchInfoData & Omit<WeeklyBulletin, 'id' | 'slug' | 'status' | 'vars' | 'publishedAt' | 'updatedAt'> & {
+  /** 현재 활성 주보의 {{변수}} 스냅샷 (선택적 전달) */
+  vars?: Record<string, string>;
+};
 
 export interface UploadedAsset {
   id: string;
@@ -241,8 +266,9 @@ export interface StudioDoc {
   backOffsetY: number; // mm
   palette: string[];
   pages: StudioPage[];
-  /** 분리된 교회 고정 정보 + 주차별 주보 배열 */
+  /** 분리된 교회 고정 정보 + 동적 로테이션 기준표 + 주차별 주보 배열 */
   church: ChurchInfoData;
+  rotations: RotationGroup[];
   bulletins: WeeklyBulletin[];
   activeBulletinId: string;
   /** 하위 호환 및 렌더링용 통합 뷰 (church + activeBulletin) */

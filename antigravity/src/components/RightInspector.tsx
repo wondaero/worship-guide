@@ -12,6 +12,7 @@ import {
   type StudioEl,
   type StudioPage,
 } from '../types';
+import { buildVarMap, findUnresolvedVars, resolveVars } from '../vars';
 
 interface RightInspectorProps {
   doc: StudioDoc;
@@ -487,14 +488,61 @@ export const RightInspector = memo(function RightInspector({
         <section className="insp-sec">
           <h3>타이포그래피</h3>
           {isText && (
-            <label className="prop-block">
-              <span className="prop-label">텍스트 내용 (캔버스 더블클릭 가능)</span>
-              <textarea
-                rows={3}
-                value={el.text}
-                onChange={(e) => onPatchEl({ text: e.target.value }, 'text')}
-              />
-            </label>
+            <>
+              <label className="prop-block">
+                <span className="prop-label">텍스트 내용 (캔버스 더블클릭 · {'{{변수}}'} 사용 가능)</span>
+                <textarea
+                  rows={3}
+                  value={el.text}
+                  onChange={(e) => onPatchEl({ text: e.target.value, dataField: undefined }, 'text')}
+                />
+              </label>
+
+              <div className="var-chip-box">
+                <span className="prop-label">변수 원클릭 넣기</span>
+                <div className="var-chip-list">
+                  {doc.rotations.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      className="var-chip-btn"
+                      onClick={() =>
+                        onPatchEl({ text: `${el.text ? `${el.text}` : ''}{{${r.title}}}`, dataField: undefined })
+                      }
+                      title={`현재 활성: ${doc.data.vars?.[r.title] ?? r.members[r.activeIndex] ?? ''}`}
+                    >
+                      {`{{${r.title}}}`}
+                    </button>
+                  ))}
+                  {['날짜', '호수', '설교제목'].map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      className="var-chip-btn builtin"
+                      onClick={() =>
+                        onPatchEl({ text: `${el.text ? `${el.text}` : ''}{{${k}}}`, dataField: undefined })
+                      }
+                    >
+                      {`{{${k}}}`}
+                    </button>
+                  ))}
+                </div>
+                {el.text.includes('{{') && (() => {
+                  const vm = buildVarMap(doc.data);
+                  const missing = findUnresolvedVars(el.text, vm);
+                  const preview = resolveVars(el.text, vm);
+                  return (
+                    <div className={`var-preview-line${missing.length ? ' is-warn' : ''}`}>
+                      {missing.length > 0 ? (
+                        <span>미연결 변수: {missing.map((m) => `{{${m}}}`).join(', ')}</span>
+                      ) : (
+                        <span>적용 결과: {preview}</span>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            </>
           )}
           <label className="prop-block">
             <span className="prop-label">글꼴</span>
