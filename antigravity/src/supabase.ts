@@ -19,18 +19,59 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 /** Cache mapping uploaded data URLs to their public Supabase Storage URL to avoid duplicate uploads */
 const uploadedDataUrlCache = new Map<string, string>();
 
+/** Shared Supabase DB table names — prefixed with `bulletin_` to avoid colliding with `biew` tables */
+const TABLES = {
+  church: 'bulletin_church',
+  rotations: 'bulletin_rotations',
+  designs: 'bulletin_designs',
+  issues: 'bulletin_issues',
+} as const;
+
 /* ---------- Auth Helpers ---------- */
+
+const LOGIN_DOMAIN = 'jv.jv';
+
+/** 아이디만 입력하면 @jv.jv 도메인을 자동 부착하고, '@'가 있으면 전체 이메일 그대로 사용 */
+export function toLoginEmail(idOrEmail: string): string {
+  const v = idOrEmail.trim().toLowerCase();
+  if (!v) return '';
+  return v.includes('@') ? v : `${v}@${LOGIN_DOMAIN}`;
+}
+
+/** DB RLS(public.is_bulletin_admin)와 동일한 역할 체크 — biew 전용 스태프('staff') 로그인 차단 */
+export function isBulletinAdminSession(session: Session | null): boolean {
+  if (!session?.user) return false;
+  const meta = (session.user.app_metadata ?? {}) as Record<string, unknown>;
+  const role = typeof meta.role === 'string' ? meta.role : '';
+  if (role === 'admin' || role === 'bulletin') return true;
+  if (Array.isArray(meta.apps) && meta.apps.includes('bulletin')) return true;
+  return false;
+}
 
 export async function getAdminSession(): Promise<Session | null> {
   if (!supabase) return null;
   const { data } = await supabase.auth.getSession();
-  return data.session ?? null;
+  const sess = data.session ?? null;
+  return isBulletinAdminSession(sess) ? sess : null;
 }
 
-export async function signInAdmin(email: string, password: string): Promise<{ error: string }> {
+export async function signInAdmin(idOrEmail: string, password: string): Promise<{ error: string }> {
   if (!supabase) return { error: 'Supabase 환경변수가 설정되지 않았습니다.' };
-  const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-  return { error: error ? error.message : '' };
+  const email = toLoginEmail(idOrEmail);
+  if (!email) return { error: '아이디 또는 이메일을 입력해 주세요.' };
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error) {
+    return {
+      error: /invalid login credentials/i.test(error.message)
+        ? '아이디 또는 비밀번호가 맞지 않습니다.'
+        : error.message,
+    };
+  }
+  if (!isBulletinAdminSession(data.session ?? null)) {
+    await supabase.auth.signOut();
+    return { error: '주보 관리자 권한이 없는 계정입니다.' };
+  }
+  return { error: '' };
 }
 
 export async function signOutAdmin(): Promise<void> {
@@ -40,7 +81,9 @@ export async function signOutAdmin(): Promise<void> {
 
 export function subscribeAuth(cb: (session: Session | null) => void): () => void {
   if (!supabase) return () => {};
-  const { data } = supabase.auth.onAuthStateChange((_event, session) => cb(session));
+  const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    cb(isBulletinAdminSession(session) ? session : null);
+  });
   return () => data.subscription.unsubscribe();
 }
 
@@ -194,10 +237,10 @@ export async function fetchPublicBulletinFromCloud(
   if (!supabase) return null;
   try {
     const [churchRes, designRes, listRes] = await Promise.all([
-      supabase.from('church_settings').select('data').eq('id', 'default').maybeSingle(),
-      supabase.from('designs').select('palette').eq('id', 'active').maybeSingle(),
+      supabase.from(TABLES.church).select('data').eq('id', 'default').maybeSingle(),
+      supabase.from(TABLES.designs).select('palette').eq('id', 'active').maybeSingle(),
       supabase
-        .from('bulletins')
+        .from(TABLES.issues)
         .select('id, slug, service_date, issue_no, status, content, vars, published_at, updated_at')
         .eq('status', 'published')
         .order('service_date', { ascending: false })
@@ -234,10 +277,10 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<St
   if (!supabase) return null;
   try {
     const [churchRes, rotRes, designRes, bulRes] = await Promise.all([
-      supabase.from('church_settings').select('data, updated_at').eq('id', 'default').maybeSingle(),
-      supabase.from('rotation_groups').select('*').order('sort_order', { ascending: true }),
-      supabase.from('designs').select('*').eq('id', 'active').maybeSingle(),
-      supabase.from('bulletins').select('*').order('service_date', { ascending: false }).limit(200),
+      supabase.from(TABLES.church).select('data, updated_at').eq('id', 'default').maybeSingle(),
+      supabase.from(TABLES.rotations).select('*').order('sort_order', { ascending: true }),
+      supabase.from(TABLES.designs).select('*').eq('id', 'active').maybeSingle(),
+      supabase.from(TABLES.issues).select('*').order('service_date', { ascending: false }).limit(200),
     ]);
 
     if (!churchRes.data && !designRes.data && (!bulRes.data || bulRes.data.length === 0)) {
@@ -306,8 +349,8 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<St
 /**
  * 관리자 문서를 Supabase 4개 테이블에 완전 동기화:
  * 1) 무거운 base64 이미지는 Storage 버킷(`bulletin-assets`)으로 자동 업로드해 URL만 저장
- * 2) 로컬에서 삭제된 rotation_groups / bulletins 행을 DB에서도 DELETE 처리
- * 3) bulletins는 고유 `id` 기준으로 upsert해 날짜/slug 변경 시 중복 행 방지
+ * 2) 로컬에서 삭제된 bulletin_rotations / bulletin_issues 행을 DB에서도 DELETE 처리
+ * 3) bulletin_issues는 고유 `id` 기준으로 upsert해 날짜/slug 변경 시 중복 행 방지
  */
 export async function syncAdminDocToCloud(
   rawDoc: StudioDoc,
@@ -321,10 +364,10 @@ export async function syncAdminDocToCloud(
     const { doc, changed: imagesOffloaded } = await offloadDocImagesToStorage(rawDoc);
     const nowIso = new Date().toISOString();
 
-    // 2) Delete orphaned rotation_groups & bulletins BEFORE upserting (prevents deleted items from resurrecting & clears stale unique slugs/titles)
+    // 2) Delete orphaned bulletin_rotations & bulletin_issues BEFORE upserting (prevents deleted items from resurrecting & clears stale unique slugs/titles)
     const [existingRotsRes, existingBulsRes] = await Promise.all([
-      supabase.from('rotation_groups').select('id'),
-      supabase.from('bulletins').select('id'),
+      supabase.from(TABLES.rotations).select('id'),
+      supabase.from(TABLES.issues).select('id'),
     ]);
 
     const keepRotIds = new Set(doc.rotations.map((r) => r.id));
@@ -338,22 +381,22 @@ export async function syncAdminDocToCloud(
       .filter((id) => !keepBulIds.has(id));
 
     if (removedRotIds.length > 0) {
-      const delRot = await supabase.from('rotation_groups').delete().in('id', removedRotIds);
+      const delRot = await supabase.from(TABLES.rotations).delete().in('id', removedRotIds);
       if (delRot.error) return { ok: false, error: delRot.error.message };
     }
     if (removedBulIds.length > 0) {
-      const delBul = await supabase.from('bulletins').delete().in('id', removedBulIds);
+      const delBul = await supabase.from(TABLES.issues).delete().in('id', removedBulIds);
       if (delBul.error) return { ok: false, error: delBul.error.message };
     }
 
-    // 3) Upsert all 4 tables (bulletins keyed by immutable `id`, never duplicating on slug/date change)
-    const churchUpsert = supabase.from('church_settings').upsert({
+    // 3) Upsert all 4 tables (bulletin_issues keyed by immutable `id`, never duplicating on slug/date change)
+    const churchUpsert = supabase.from(TABLES.church).upsert({
       id: 'default',
       data: doc.church,
       updated_at: nowIso,
     });
 
-    const designUpsert = supabase.from('designs').upsert({
+    const designUpsert = supabase.from(TABLES.designs).upsert({
       id: 'active',
       name: doc.title || '현재 주보 디자인',
       template_id: doc.templateId,
@@ -380,7 +423,7 @@ export async function syncAdminDocToCloud(
     }));
 
     const rotUpsert = rotRows.length
-      ? supabase.from('rotation_groups').upsert(rotRows, { onConflict: 'id' })
+      ? supabase.from(TABLES.rotations).upsert(rotRows, { onConflict: 'id' })
       : Promise.resolve({ error: null });
 
     const bulletinRows = doc.bulletins.map((b) => ({
@@ -404,7 +447,7 @@ export async function syncAdminDocToCloud(
     }));
 
     const bulUpsert = bulletinRows.length
-      ? supabase.from('bulletins').upsert(bulletinRows, { onConflict: 'id' })
+      ? supabase.from(TABLES.issues).upsert(bulletinRows, { onConflict: 'id' })
       : Promise.resolve({ error: null });
 
     const [r1, r2, r3, r4] = await Promise.all([churchUpsert, designUpsert, rotUpsert, bulUpsert]);

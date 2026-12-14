@@ -57,14 +57,14 @@ export function AdminLoginPage({ onLoggedIn, onNavigate }: AdminLoginPageProps) 
         ) : (
           <form className="login-form" onSubmit={handleSubmit}>
             <label className="cd-field">
-              <span>관리자 이메일</span>
+              <span>관리자 아이디 또는 이메일</span>
               <input
-                type="email"
+                type="text"
                 required
-                autoComplete="email"
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@church.org"
+                placeholder="아이디 또는 이메일 입력"
               />
             </label>
             <label className="cd-field">
