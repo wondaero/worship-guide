@@ -21,13 +21,13 @@ create table if not exists public.rotation_groups (
   updated_at timestamptz not null default now()
 );
 
--- 3) 시즌 디자인 & 저장된 템플릿 (데이터와 독립)
+-- 3) 시즌 디자인 & 저장된 템플릿 (데이터와 독립 — 좌표·도형·스타일 1건 보관)
 create table if not exists public.designs (
   id text primary key default 'active',
   name text not null default '현재 주보 디자인',
   template_id text not null default 'olive-classic',
   is_active boolean not null default true,
-  layout_type text not null default 'trifold',
+  layout_type text not null default 'trifold-a4',
   fold_widths jsonb not null default '[97, 100, 100]'::jsonb,
   safe_margin_mm real not null default 5,
   back_offset_x real not null default 0,
@@ -39,8 +39,9 @@ create table if not exists public.designs (
 );
 
 -- 4) 매주 주보 히스토리 (/view/:slug = YYYYMMDD, 예: /view/20250701)
+-- id(text PK)로 행을 고정해 임시저장 날짜/slug 변경 시에도 중복 행이 생기지 않습니다.
 create table if not exists public.bulletins (
-  id uuid primary key default gen_random_uuid(),
+  id text primary key,
   slug text not null unique,
   service_date date not null,
   issue_no text not null default '',

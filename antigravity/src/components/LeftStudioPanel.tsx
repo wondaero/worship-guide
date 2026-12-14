@@ -3,6 +3,7 @@ import { COVER_ARTWORKS } from '../artwork';
 import { CHURCH_ICONS, ChurchIcon, UiIcon } from '../icons';
 import { isRenderableImage } from '../idb';
 import { createEl, r1, readAndResizeImage, uid } from '../store';
+import { uploadDataUrlToCloudStorage } from '../supabase';
 import { TEMPLATES } from '../templates';
 import {
   DATA_KIND_LABELS,
@@ -102,10 +103,11 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
       if (!file.type.startsWith('image/')) continue;
       try {
         const res = await readAndResizeImage(file, 1600);
+        const finalSrc = await uploadDataUrlToCloudStorage(res.src, 'photo');
         const asset: UploadedAsset = {
           id: uid(),
           name: file.name.replace(/\.[^.]+$/, ''),
-          src: res.src,
+          src: finalSrc,
           w: res.w,
           h: res.h,
         };

@@ -1,5 +1,5 @@
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
-import type { ChurchInfoData, RotationGroup, StudioDoc, WeeklyBulletin } from './types';
+import type { ChurchInfoData, RotationGroup, StudioDoc, StudioEl, StudioPage, WeeklyBulletin } from './types';
 import { formatSlugFromDate, snapshotRotationVars } from './vars';
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
@@ -15,6 +15,9 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
       },
     })
   : null;
+
+/** Cache mapping uploaded data URLs to their public Supabase Storage URL to avoid duplicate uploads */
+const uploadedDataUrlCache = new Map<string, string>();
 
 /* ---------- Auth Helpers ---------- */
 
@@ -39,6 +42,119 @@ export function subscribeAuth(cb: (session: Session | null) => void): () => void
   if (!supabase) return () => {};
   const { data } = supabase.auth.onAuthStateChange((_event, session) => cb(session));
   return () => data.subscription.unsubscribe();
+}
+
+/* ---------- Storage Image Upload Helpers ---------- */
+
+function isHeavyRasterDataUrl(val: string | undefined): val is string {
+  return !!val && val.startsWith('data:image/') && val.length > 2048;
+}
+
+function dataUrlToBlob(dataUrl: string): { blob: Blob; ext: string } {
+  const [header, b64] = dataUrl.split(',');
+  const mimeMatch = header.match(/data:(image\/[a-zA-Z0-9.+-]+);base64/);
+  const mime = mimeMatch?.[1] || 'image/jpeg';
+  const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : mime === 'image/svg+xml' ? 'svg' : 'jpg';
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return { blob: new Blob([bytes], { type: mime }), ext };
+}
+
+/**
+ * Uploads a resized data URL to Supabase Storage (`bulletin-assets`) and returns its public URL.
+ * Returns the original `dataUrl` unchanged if Supabase is unconfigured, unauthenticated, or upload fails.
+ */
+export async function uploadDataUrlToCloudStorage(dataUrl: string, prefix = 'img'): Promise<string> {
+  if (!supabase || !isHeavyRasterDataUrl(dataUrl)) return dataUrl;
+  const cached = uploadedDataUrlCache.get(dataUrl);
+  if (cached) return cached;
+
+  const session = await getAdminSession();
+  if (!session) return dataUrl;
+
+  try {
+    const { blob, ext } = dataUrlToBlob(dataUrl);
+    const path = `uploads/${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.${ext}`;
+    const { error } = await supabase.storage.from('bulletin-assets').upload(path, blob, {
+      cacheControl: '31536000',
+      contentType: blob.type,
+      upsert: false,
+    });
+    if (error) return dataUrl;
+    const { data } = supabase.storage.from('bulletin-assets').getPublicUrl(path);
+    const url = data.publicUrl || dataUrl;
+    if (url !== dataUrl) uploadedDataUrlCache.set(dataUrl, url);
+    return url;
+  } catch {
+    return dataUrl;
+  }
+}
+
+async function offloadElsImages(els: StudioEl[]): Promise<StudioEl[]> {
+  return Promise.all(
+    els.map(async (el) => {
+      let next = el;
+      if (isHeavyRasterDataUrl(el.src)) {
+        const url = await uploadDataUrlToCloudStorage(el.src, 'el');
+        if (url !== el.src) next = { ...next, src: url };
+      }
+      if (el.children) {
+        const kids = await offloadElsImages(el.children);
+        if (kids !== el.children) next = { ...next, children: kids };
+      }
+      return next;
+    }),
+  );
+}
+
+async function offloadPagesImages(pages: StudioPage[]): Promise<StudioPage[]> {
+  return Promise.all(
+    pages.map(async (p) => {
+      const nextBg = isHeavyRasterDataUrl(p.bgImage)
+        ? await uploadDataUrlToCloudStorage(p.bgImage, 'bg')
+        : p.bgImage;
+      const nextEls = await offloadElsImages(p.elements);
+      if (nextBg === p.bgImage && nextEls === p.elements) return p;
+      return { ...p, bgImage: nextBg, elements: nextEls };
+    }),
+  );
+}
+
+/** Replaces any remaining heavy base64 images in doc with Supabase Storage public URLs before DB upsert */
+async function offloadDocImagesToStorage(doc: StudioDoc): Promise<{ doc: StudioDoc; changed: boolean }> {
+  const nextPages = await offloadPagesImages(doc.pages);
+  const nextUploads = await Promise.all(
+    doc.uploads.map(async (u) => {
+      if (!isHeavyRasterDataUrl(u.src)) return u;
+      const url = await uploadDataUrlToCloudStorage(u.src, 'up');
+      return url === u.src ? u : { ...u, src: url };
+    }),
+  );
+  const nextCustomTemplates = doc.customTemplates
+    ? await Promise.all(
+        doc.customTemplates.map(async (ct) => ({
+          ...ct,
+          pages: await offloadPagesImages(ct.pages),
+        })),
+      )
+    : doc.customTemplates;
+
+  const changed =
+    nextPages.some((p, i) => p !== doc.pages[i]) ||
+    nextUploads.some((u, i) => u !== doc.uploads[i]) ||
+    Boolean(nextCustomTemplates?.some((ct, i) => ct.pages !== doc.customTemplates?.[i]?.pages));
+
+  if (!changed) return { doc, changed: false };
+  return {
+    doc: {
+      ...doc,
+      pages: nextPages,
+      uploads: nextUploads,
+      customTemplates: nextCustomTemplates,
+    },
+    changed: true,
+  };
 }
 
 /* ---------- Cloud Sync Helpers (Admin & Public Viewer) ---------- */
@@ -92,7 +208,9 @@ export async function fetchPublicBulletinFromCloud(
     const all = listRes.data.map((r) => rowToBulletin(r as Record<string, unknown>));
     const target = slug ? all.find((b) => b.slug === slug) ?? all[0] : all[0];
     const church = (churchRes.data?.data ?? {}) as ChurchInfoData;
-    const palette = Array.isArray(designRes.data?.palette) ? (designRes.data.palette as string[]) : ['#6E7F5E', '#A85C3A', '#FBFAF6', '#2D2A26'];
+    const palette = Array.isArray(designRes.data?.palette)
+      ? (designRes.data.palette as string[])
+      : ['#6E7F5E', '#A85C3A', '#FBFAF6', '#2D2A26'];
 
     return {
       church,
@@ -111,7 +229,7 @@ export async function fetchPublicBulletinFromCloud(
   }
 }
 
-/** 관리자 전체 문서 불러오기 (로그인 세션 필요) */
+/** 관리자 전체 문서 불러오기 (로그인 세션 필요) — 빈 DB이면 null 반환해 초기 시드 유도 */
 export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<StudioDoc | null> {
   if (!supabase) return null;
   try {
@@ -119,7 +237,7 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<St
       supabase.from('church_settings').select('data, updated_at').eq('id', 'default').maybeSingle(),
       supabase.from('rotation_groups').select('*').order('sort_order', { ascending: true }),
       supabase.from('designs').select('*').eq('id', 'active').maybeSingle(),
-      supabase.from('bulletins').select('*').order('service_date', { ascending: false }).limit(120),
+      supabase.from('bulletins').select('*').order('service_date', { ascending: false }).limit(200),
     ]);
 
     if (!churchRes.data && !designRes.data && (!bulRes.data || bulRes.data.length === 0)) {
@@ -185,15 +303,50 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<St
   }
 }
 
-/** 관리자 문서를 Supabase 4개 테이블에 동기화 저장 */
-export async function syncAdminDocToCloud(doc: StudioDoc): Promise<{ ok: boolean; error?: string }> {
+/**
+ * 관리자 문서를 Supabase 4개 테이블에 완전 동기화:
+ * 1) 무거운 base64 이미지는 Storage 버킷(`bulletin-assets`)으로 자동 업로드해 URL만 저장
+ * 2) 로컬에서 삭제된 rotation_groups / bulletins 행을 DB에서도 DELETE 처리
+ * 3) bulletins는 고유 `id` 기준으로 upsert해 날짜/slug 변경 시 중복 행 방지
+ */
+export async function syncAdminDocToCloud(
+  rawDoc: StudioDoc,
+): Promise<{ ok: boolean; error?: string; offloadedDoc?: StudioDoc }> {
   if (!supabase) return { ok: false };
   const session = await getAdminSession();
   if (!session) return { ok: false, error: '관리자 로그인이 필요합니다.' };
 
   try {
+    // 1) Offload any heavy base64 images to Supabase Storage first
+    const { doc, changed: imagesOffloaded } = await offloadDocImagesToStorage(rawDoc);
     const nowIso = new Date().toISOString();
 
+    // 2) Delete orphaned rotation_groups & bulletins BEFORE upserting (prevents deleted items from resurrecting & clears stale unique slugs/titles)
+    const [existingRotsRes, existingBulsRes] = await Promise.all([
+      supabase.from('rotation_groups').select('id'),
+      supabase.from('bulletins').select('id'),
+    ]);
+
+    const keepRotIds = new Set(doc.rotations.map((r) => r.id));
+    const removedRotIds = (existingRotsRes.data ?? [])
+      .map((r) => String(r.id))
+      .filter((id) => !keepRotIds.has(id));
+
+    const keepBulIds = new Set(doc.bulletins.map((b) => b.id));
+    const removedBulIds = (existingBulsRes.data ?? [])
+      .map((b) => String(b.id))
+      .filter((id) => !keepBulIds.has(id));
+
+    if (removedRotIds.length > 0) {
+      const delRot = await supabase.from('rotation_groups').delete().in('id', removedRotIds);
+      if (delRot.error) return { ok: false, error: delRot.error.message };
+    }
+    if (removedBulIds.length > 0) {
+      const delBul = await supabase.from('bulletins').delete().in('id', removedBulIds);
+      if (delBul.error) return { ok: false, error: delBul.error.message };
+    }
+
+    // 3) Upsert all 4 tables (bulletins keyed by immutable `id`, never duplicating on slug/date change)
     const churchUpsert = supabase.from('church_settings').upsert({
       id: 'default',
       data: doc.church,
@@ -231,6 +384,7 @@ export async function syncAdminDocToCloud(doc: StudioDoc): Promise<{ ok: boolean
       : Promise.resolve({ error: null });
 
     const bulletinRows = doc.bulletins.map((b) => ({
+      id: b.id,
       slug: b.slug,
       service_date: b.date || new Date().toISOString().slice(0, 10),
       issue_no: b.issue,
@@ -250,19 +404,19 @@ export async function syncAdminDocToCloud(doc: StudioDoc): Promise<{ ok: boolean
     }));
 
     const bulUpsert = bulletinRows.length
-      ? supabase.from('bulletins').upsert(bulletinRows, { onConflict: 'slug' })
+      ? supabase.from('bulletins').upsert(bulletinRows, { onConflict: 'id' })
       : Promise.resolve({ error: null });
 
     const [r1, r2, r3, r4] = await Promise.all([churchUpsert, designUpsert, rotUpsert, bulUpsert]);
     const err = r1.error || r2.error || r3.error || r4.error;
     if (err) return { ok: false, error: err.message };
-    return { ok: true };
+    return { ok: true, offloadedDoc: imagesOffloaded ? doc : undefined };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '클라우드 저장 오류' };
   }
 }
 
-/** 배경/업로드 이미지를 Supabase Storage 버킷에 업로드하고 공개 URL 반환 (미연결 시 null) */
+/** Upload raw File directly to Supabase Storage (used by upload inputs when logged in) */
 export async function uploadAssetToCloudStorage(file: File): Promise<string | null> {
   if (!supabase) return null;
   const session = await getAdminSession();

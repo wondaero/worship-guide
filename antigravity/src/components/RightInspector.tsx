@@ -1,6 +1,7 @@
 import { memo } from 'react';
 import { CHURCH_ICONS, ChurchIcon } from '../icons';
 import { readAndResizeImage } from '../store';
+import { uploadDataUrlToCloudStorage } from '../supabase';
 import {
   DATA_KIND_LABELS,
   KOREAN_FONTS,
@@ -163,7 +164,8 @@ export const RightInspector = memo(function RightInspector({
                     const f = e.target.files?.[0];
                     if (f) {
                       const res = await readAndResizeImage(f, 1800);
-                      onPatchPage({ bgImage: res.src, bgImageOpacity: page.bgImageOpacity ?? 0.25 });
+                      const finalSrc = await uploadDataUrlToCloudStorage(res.src, 'bg');
+                      onPatchPage({ bgImage: finalSrc, bgImageOpacity: page.bgImageOpacity ?? 0.25 });
                     }
                     e.target.value = '';
                   }}
@@ -761,7 +763,8 @@ export const RightInspector = memo(function RightInspector({
                 const f = e.target.files?.[0];
                 if (f) {
                   const res = await readAndResizeImage(f, 1600);
-                  onPatchEl({ src: res.src });
+                  const finalSrc = await uploadDataUrlToCloudStorage(res.src, 'el');
+                  onPatchEl({ src: finalSrc });
                 }
                 e.target.value = '';
               }}

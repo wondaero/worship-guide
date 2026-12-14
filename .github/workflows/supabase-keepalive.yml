@@ -1,0 +1,36 @@
+# Supabase 무료 플랜은 7일 이상 DB 요청이 없으면 자동 일시정지(Pause)됩니다.
+# 주 2회(월·목 03:00 UTC) 가벼운 읽기(SELECT) 1회를 보내 프로젝트가 멈추지 않게 유지합니다.
+# 설정 방법: GitHub 저장소 Settings > Secrets and variables > Actions 에
+#   - VITE_SUPABASE_URL
+#   - VITE_SUPABASE_ANON_KEY
+# 두 개를 등록해 두면 자동으로 동작합니다 (미등록 시 오류 없이 건너뜀).
+name: Supabase Keepalive Ping
+
+on:
+  schedule:
+    - cron: '0 3 * * 1,4'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST endpoint
+        env:
+          SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "Supabase secrets not configured yet; skipping keepalive ping."
+            exit 0
+          fi
+          BASE_URL="${SUPABASE_URL%/}"
+          HTTP_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
+            "${BASE_URL}/rest/v1/church_settings?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_ANON_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_ANON_KEY}")
+          echo "Supabase keepalive HTTP status: ${HTTP_CODE}"
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "Keepalive ping failed with HTTP ${HTTP_CODE}"
+            exit 1
+          fi

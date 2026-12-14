@@ -173,18 +173,34 @@ export default function App() {
     };
   }, []);
 
-  // Load cloud doc once admin is signed in (Supabase mode)
+  // Load cloud doc once admin is signed in (auto-seeds empty DB on very first login!)
   useEffect(() => {
     if (!isSupabaseConfigured || !adminSession) return;
     let alive = true;
     setCloudStatus('syncing');
-    fetchAdminDocFromCloud(docRef.current).then((cloudDoc) => {
+    fetchAdminDocFromCloud(docRef.current).then(async (cloudDoc) => {
       if (!alive) return;
       if (cloudDoc) {
+        docRef.current = cloudDoc;
         setDoc(cloudDoc);
         scheduleSaveDoc(cloudDoc, setSaveErr);
+        setCloudStatus('synced');
+        return;
       }
-      setCloudStatus('synced');
+      // First-time empty DB: seed initial doc once so /view/YYYYMMDD works immediately
+      const seeded = await syncAdminDocToCloud(docRef.current);
+      if (!alive) return;
+      if (seeded.ok) {
+        if (seeded.offloadedDoc) {
+          docRef.current = seeded.offloadedDoc;
+          setDoc(seeded.offloadedDoc);
+          scheduleSaveDoc(seeded.offloadedDoc, setSaveErr);
+        }
+        setCloudStatus('synced');
+      } else {
+        setCloudStatus('error');
+        if (seeded.error) setSaveErr(`초기 클라우드 시드 오류: ${seeded.error}`);
+      }
     });
     return () => {
       alive = false;
@@ -200,6 +216,7 @@ export default function App() {
     loadDocAsync().then((loaded) => {
       if (!alive) return;
       if (loaded && (loaded.updatedAt || 0) >= (docRef.current.updatedAt || 0)) {
+        docRef.current = loaded;
         setDoc(loaded);
       }
       const storedBytes = getStoredDocJsonBytes() || JSON.stringify(docRef.current.bulletins).length + 8192;
@@ -229,21 +246,46 @@ export default function App() {
     return () => document.fonts?.removeEventListener?.('loadingdone', onFontsLoaded);
   }, []);
 
-  // Guarantee immediate save before closing tab or switching away (pagehide + visibilitychange + beforeunload)
+  const runCloudSyncNow = useCallback((target: StudioDoc) => {
+    if (!isSupabaseConfigured || !adminSessionRef.current) return;
+    setCloudStatus('syncing');
+    void syncAdminDocToCloud(target).then((res) => {
+      setCloudStatus(res.ok ? 'synced' : 'error');
+      if (res.ok) {
+        setSaveErr((cur) => (cur.startsWith('클라우드') ? '' : cur));
+        if (res.offloadedDoc && docRef.current.updatedAt === target.updatedAt) {
+          docRef.current = res.offloadedDoc;
+          setDoc(res.offloadedDoc);
+          scheduleSaveDoc(res.offloadedDoc, setSaveErr);
+        }
+      } else if (res.error) {
+        setSaveErr(`클라우드 동기화 오류: ${res.error}`);
+      }
+    });
+  }, []);
+
+  // Guarantee immediate local + cloud save before closing tab or switching away (pagehide + visibilitychange + beforeunload)
   useEffect(() => {
-    const flush = () => flushPendingSave();
-    const onVis = () => {
-      if (document.visibilityState === 'hidden') flushPendingSave();
+    const flushAll = () => {
+      flushPendingSave();
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+        runCloudSyncNow(docRef.current);
+      }
     };
-    window.addEventListener('beforeunload', flush);
-    window.addEventListener('pagehide', flush);
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushAll();
+    };
+    window.addEventListener('beforeunload', flushAll);
+    window.addEventListener('pagehide', flushAll);
     document.addEventListener('visibilitychange', onVis);
     return () => {
-      window.removeEventListener('beforeunload', flush);
-      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flushAll);
+      window.removeEventListener('pagehide', flushAll);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, []);
+  }, [runCloudSyncNow]);
 
   useEffect(() => {
     const onBeforePrint = () => flushSync(() => setIsPrinting(true));
@@ -270,18 +312,18 @@ export default function App() {
     }, 2400);
   }, []);
 
-  const scheduleCloudSync = useCallback((next: StudioDoc) => {
-    if (!isSupabaseConfigured || !adminSessionRef.current) return;
-    if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
-    setCloudStatus('syncing');
-    cloudSyncTimerRef.current = window.setTimeout(() => {
-      cloudSyncTimerRef.current = null;
-      void syncAdminDocToCloud(next).then((res) => {
-        setCloudStatus(res.ok ? 'synced' : 'error');
-        if (!res.ok && res.error) setSaveErr(`클라우드 동기화 오류: ${res.error}`);
-      });
-    }, 1000);
-  }, []);
+  const scheduleCloudSync = useCallback(
+    (next: StudioDoc) => {
+      if (!isSupabaseConfigured || !adminSessionRef.current) return;
+      if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
+      setCloudStatus('syncing');
+      cloudSyncTimerRef.current = window.setTimeout(() => {
+        cloudSyncTimerRef.current = null;
+        runCloudSyncNow(next);
+      }, 900);
+    },
+    [runCloudSyncNow],
+  );
 
   const commitDoc = useCallback(
     (next: StudioDoc, coalesceKey = '') => {
