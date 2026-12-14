@@ -173,24 +173,39 @@ export default function App() {
     };
   }, []);
 
-  // Load cloud doc once admin is signed in (auto-seeds empty DB on very first login!)
+  // Load cloud doc once admin is signed in (auto-seeds ONLY on confirmed empty DB, never on read errors!)
+  const cloudHydratedRef = useRef(false);
+
   useEffect(() => {
-    if (!isSupabaseConfigured || !adminSession) return;
+    if (!isSupabaseConfigured || !adminSession) {
+      cloudHydratedRef.current = false;
+      return;
+    }
     let alive = true;
+    cloudHydratedRef.current = false;
     setCloudStatus('syncing');
-    fetchAdminDocFromCloud(docRef.current).then(async (cloudDoc) => {
+    fetchAdminDocFromCloud(docRef.current).then(async (res) => {
       if (!alive) return;
-      if (cloudDoc) {
-        docRef.current = cloudDoc;
-        setDoc(cloudDoc);
-        scheduleSaveDoc(cloudDoc, setSaveErr);
+      if (res.status === 'ok') {
+        cloudHydratedRef.current = true;
+        docRef.current = res.doc;
+        setDoc(res.doc);
+        scheduleSaveDoc(res.doc, setSaveErr);
         setCloudStatus('synced');
+        setSaveErr((cur) => (cur.startsWith('클라우드') || cur.startsWith('초기 클라우드') ? '' : cur));
         return;
       }
-      // First-time empty DB: seed initial doc once so /view/YYYYMMDD works immediately
+      if (res.status === 'error') {
+        // Keep cloudHydratedRef = false so subsequent local edits cannot overwrite unreachable cloud data
+        setCloudStatus('error');
+        setSaveErr(`클라우드 불러오기 오류 (덮어쓰기 방지를 위해 동기화 중지): ${res.error}`);
+        return;
+      }
+      // Confirmed empty DB (0 rows, 0 query errors): seed initial doc once
       const seeded = await syncAdminDocToCloud(docRef.current);
       if (!alive) return;
       if (seeded.ok) {
+        cloudHydratedRef.current = true;
         if (seeded.offloadedDoc) {
           docRef.current = seeded.offloadedDoc;
           setDoc(seeded.offloadedDoc);
@@ -215,7 +230,11 @@ export default function App() {
     });
     loadDocAsync().then((loaded) => {
       if (!alive) return;
-      if (loaded && (loaded.updatedAt || 0) >= (docRef.current.updatedAt || 0)) {
+      if (
+        !cloudHydratedRef.current &&
+        loaded &&
+        (loaded.updatedAt || 0) >= (docRef.current.updatedAt || 0)
+      ) {
         docRef.current = loaded;
         setDoc(loaded);
       }
@@ -247,7 +266,7 @@ export default function App() {
   }, []);
 
   const runCloudSyncNow = useCallback((target: StudioDoc) => {
-    if (!isSupabaseConfigured || !adminSessionRef.current) return;
+    if (!isSupabaseConfigured || !adminSessionRef.current || !cloudHydratedRef.current) return;
     setCloudStatus('syncing');
     void syncAdminDocToCloud(target).then((res) => {
       setCloudStatus(res.ok ? 'synced' : 'error');
@@ -314,7 +333,7 @@ export default function App() {
 
   const scheduleCloudSync = useCallback(
     (next: StudioDoc) => {
-      if (!isSupabaseConfigured || !adminSessionRef.current) return;
+      if (!isSupabaseConfigured || !adminSessionRef.current || !cloudHydratedRef.current) return;
       if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
       setCloudStatus('syncing');
       cloudSyncTimerRef.current = window.setTimeout(() => {

@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { buildShareUrl, type AppRoute } from '../router';
 import { composeBulletinData, formatKoreanDate, sortBulletinsDesc } from '../store';
-import { fetchPublicBulletinFromCloud, isSupabaseConfigured, type PublicBulletinPayload } from '../supabase';
+import {
+  fetchPublicBulletinFromCloud,
+  isSupabaseConfigured,
+  type PublicBulletinFetchResult,
+} from '../supabase';
 import type { StudioDoc } from '../types';
 import { resolveBulletinDataVars } from '../vars';
 
@@ -12,8 +16,9 @@ interface PublicViewerPageProps {
 }
 
 export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPageProps) {
-  const [cloudPayload, setCloudPayload] = useState<PublicBulletinPayload | null>(null);
+  const [cloudResult, setCloudResult] = useState<PublicBulletinFetchResult | null>(null);
   const [loadingCloud, setLoadingCloud] = useState(isSupabaseConfigured);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [toast, setToast] = useState('');
 
   const notify = (msg: string) => {
@@ -30,24 +35,26 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
     setLoadingCloud(true);
     fetchPublicBulletinFromCloud(slug).then((res) => {
       if (!alive) return;
-      setCloudPayload(res);
+      setCloudResult(res);
       setLoadingCloud(false);
     });
     return () => {
       alive = false;
     };
-  }, [slug]);
+  }, [slug, reloadNonce]);
 
-  // Fallback to local doc (published preferred, else all) when Supabase isn't connected yet
+  // Only fall back to localDoc when Supabase is NOT configured (local preview / static demo)
   const viewData = useMemo(() => {
-    if (cloudPayload) {
-      const merged = composeBulletinData(cloudPayload.church, cloudPayload.bulletin);
+    if (isSupabaseConfigured) {
+      if (cloudResult?.status !== 'ok') return null;
+      const payload = cloudResult.payload;
+      const merged = composeBulletinData(payload.church, payload.bulletin);
       return {
         source: 'cloud' as const,
-        bulletin: cloudPayload.bulletin,
+        bulletin: payload.bulletin,
         data: resolveBulletinDataVars(merged),
-        history: cloudPayload.history,
-        palette: cloudPayload.palette,
+        history: payload.history,
+        palette: payload.palette,
       };
     }
 
@@ -69,14 +76,58 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
       })),
       palette: localDoc.palette,
     };
-  }, [cloudPayload, localDoc, slug]);
+  }, [cloudResult, localDoc, slug]);
 
   // Keep URL canonicalized to /view/YYYYMMDD when entering /view without slug
   useEffect(() => {
-    if (!loadingCloud && !slug && viewData.bulletin?.slug) {
+    if (!loadingCloud && !slug && viewData?.bulletin?.slug) {
       onNavigate({ page: 'viewer', slug: viewData.bulletin.slug }, true);
     }
-  }, [loadingCloud, slug, viewData.bulletin?.slug, onNavigate]);
+  }, [loadingCloud, slug, viewData?.bulletin?.slug, onNavigate]);
+
+  if (loadingCloud) {
+    return (
+      <div className="pv-shell" style={{ background: '#fbfaf6' }}>
+        <div className="pv-loading">주보를 불러오는 중입니다…</div>
+      </div>
+    );
+  }
+
+  if (!viewData) {
+    const isErr = cloudResult?.status === 'error';
+    return (
+      <div className="pv-shell" style={{ background: '#fbfaf6' }}>
+        <main className="pv-card" style={{ marginTop: 48, textAlign: 'center', padding: '44px 24px' }}>
+          <h1 className="pv-church-name" style={{ fontSize: 20, marginBottom: 10 }}>
+            {isErr ? '주보를 불러오지 못했습니다' : '아직 공개된 주보가 없습니다'}
+          </h1>
+          <p style={{ color: '#6b655c', fontSize: 14, lineHeight: 1.6, marginBottom: 22 }}>
+            {isErr
+              ? '네트워크 상태를 확인한 뒤 다시 시도해 주세요.'
+              : '관리자가 이번 주 주보를 발행하면 이 주소에서 바로 보실 수 있습니다.'}
+          </p>
+          <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+            {isErr && (
+              <button
+                type="button"
+                className="pv-share-btn primary"
+                onClick={() => setReloadNonce((n) => n + 1)}
+              >
+                다시 시도
+              </button>
+            )}
+            <button
+              type="button"
+              className="pv-share-btn"
+              onClick={() => onNavigate({ page: 'login' })}
+            >
+              관리자 로그인
+            </button>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   const { bulletin, data, history, palette } = viewData;
   const accent = palette[0] || '#6f7548';
@@ -125,14 +176,6 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
       notify(num);
     }
   };
-
-  if (loadingCloud) {
-    return (
-      <div className="pv-shell" style={{ background: bg }}>
-        <div className="pv-loading">주보를 불러오는 중입니다…</div>
-      </div>
-    );
-  }
 
   return (
     <div className="pv-shell" style={{ background: bg }}>

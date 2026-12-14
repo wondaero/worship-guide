@@ -209,6 +209,16 @@ export interface PublicBulletinPayload {
   palette: string[];
 }
 
+export type PublicBulletinFetchResult =
+  | { status: 'ok'; payload: PublicBulletinPayload }
+  | { status: 'empty' }
+  | { status: 'error'; error: string };
+
+export type AdminCloudFetchResult =
+  | { status: 'ok'; doc: StudioDoc }
+  | { status: 'empty' }
+  | { status: 'error'; error: string };
+
 function rowToBulletin(row: Record<string, unknown>): WeeklyBulletin {
   const content = (row.content || {}) as Partial<WeeklyBulletin>;
   const date = String(row.service_date || content.date || '');
@@ -233,8 +243,8 @@ function rowToBulletin(row: Record<string, unknown>): WeeklyBulletin {
 /** 교인용 공개 뷰어 (/view/:slug) — 로그인 없이 published 주보만 조회 */
 export async function fetchPublicBulletinFromCloud(
   slug?: string,
-): Promise<PublicBulletinPayload | null> {
-  if (!supabase) return null;
+): Promise<PublicBulletinFetchResult> {
+  if (!supabase) return { status: 'empty' };
   try {
     const [churchRes, designRes, listRes] = await Promise.all([
       supabase.from(TABLES.church).select('data').eq('id', 'default').maybeSingle(),
@@ -246,7 +256,9 @@ export async function fetchPublicBulletinFromCloud(
         .order('service_date', { ascending: false })
         .limit(60),
     ]);
-    if (listRes.error || !listRes.data || listRes.data.length === 0) return null;
+    const err = listRes.error || churchRes.error || designRes.error;
+    if (err) return { status: 'error', error: err.message };
+    if (!listRes.data || listRes.data.length === 0) return { status: 'empty' };
 
     const all = listRes.data.map((r) => rowToBulletin(r as Record<string, unknown>));
     const target = slug ? all.find((b) => b.slug === slug) ?? all[0] : all[0];
@@ -256,25 +268,28 @@ export async function fetchPublicBulletinFromCloud(
       : ['#6E7F5E', '#A85C3A', '#FBFAF6', '#2D2A26'];
 
     return {
-      church,
-      bulletin: target,
-      history: all.map((b) => ({
-        id: b.id,
-        slug: b.slug,
-        date: b.date,
-        issue: b.issue,
-        title: b.sermon.title || '주일예배 주보',
-      })),
-      palette,
+      status: 'ok',
+      payload: {
+        church,
+        bulletin: target,
+        history: all.map((b) => ({
+          id: b.id,
+          slug: b.slug,
+          date: b.date,
+          issue: b.issue,
+          title: b.sermon.title || '주일예배 주보',
+        })),
+        palette,
+      },
     };
-  } catch {
-    return null;
+  } catch (e) {
+    return { status: 'error', error: e instanceof Error ? e.message : '네트워크 오류' };
   }
 }
 
-/** 관리자 전체 문서 불러오기 (로그인 세션 필요) — 빈 DB이면 null 반환해 초기 시드 유도 */
-export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<StudioDoc | null> {
-  if (!supabase) return null;
+/** 관리자 전체 문서 불러오기 (로그인 세션 필요) — 에러 없는 빈 DB일 때만 empty 반환 */
+export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<AdminCloudFetchResult> {
+  if (!supabase) return { status: 'error', error: 'Supabase 미설정' };
   try {
     const [churchRes, rotRes, designRes, bulRes] = await Promise.all([
       supabase.from(TABLES.church).select('data, updated_at').eq('id', 'default').maybeSingle(),
@@ -283,66 +298,74 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<St
       supabase.from(TABLES.issues).select('*').order('service_date', { ascending: false }).limit(200),
     ]);
 
-    if (!churchRes.data && !designRes.data && (!bulRes.data || bulRes.data.length === 0)) {
-      return null;
+    const err = churchRes.error || rotRes.error || designRes.error || bulRes.error;
+    if (err) {
+      return { status: 'error', error: err.message };
+    }
+
+    const hasRots = Boolean(rotRes.data && rotRes.data.length > 0);
+    const hasBuls = Boolean(bulRes.data && bulRes.data.length > 0);
+    if (!churchRes.data && !designRes.data && !hasRots && !hasBuls) {
+      return { status: 'empty' };
     }
 
     const church: ChurchInfoData = churchRes.data?.data
       ? { ...fallbackDoc.church, ...(churchRes.data.data as Partial<ChurchInfoData>) }
       : fallbackDoc.church;
 
-    const rotations: RotationGroup[] =
-      rotRes.data && rotRes.data.length > 0
-        ? rotRes.data.map((r) => ({
-            id: String(r.id),
-            title: String(r.title),
-            members: Array.isArray(r.members) ? (r.members as string[]) : [],
-            activeIndex: typeof r.active_index === 'number' ? r.active_index : 0,
-            auto: Boolean(r.auto),
-          }))
-        : fallbackDoc.rotations;
+    const rotations: RotationGroup[] = hasRots
+      ? rotRes.data!.map((r) => ({
+          id: String(r.id),
+          title: String(r.title),
+          members: Array.isArray(r.members) ? (r.members as string[]) : [],
+          activeIndex: typeof r.active_index === 'number' ? r.active_index : 0,
+          auto: Boolean(r.auto),
+        }))
+      : fallbackDoc.rotations;
 
-    const bulletins: WeeklyBulletin[] =
-      bulRes.data && bulRes.data.length > 0
-        ? bulRes.data.map((r) => rowToBulletin(r as Record<string, unknown>))
-        : fallbackDoc.bulletins;
+    const bulletins: WeeklyBulletin[] = hasBuls
+      ? bulRes.data!.map((r) => rowToBulletin(r as Record<string, unknown>))
+      : fallbackDoc.bulletins;
 
     const active = bulletins[0];
     const d = designRes.data as Record<string, unknown> | null;
 
     return {
-      ...fallbackDoc,
-      templateId: d?.template_id ? String(d.template_id) : fallbackDoc.templateId,
-      format: d?.layout_type === 'bifold-a4' ? 'bifold-a4' : fallbackDoc.format,
-      foldWidths: Array.isArray(d?.fold_widths) ? (d.fold_widths as [number, number, number]) : fallbackDoc.foldWidths,
-      safeMargin: typeof d?.safe_margin_mm === 'number' ? d.safe_margin_mm : fallbackDoc.safeMargin,
-      backOffsetX: typeof d?.back_offset_x === 'number' ? d.back_offset_x : fallbackDoc.backOffsetX,
-      backOffsetY: typeof d?.back_offset_y === 'number' ? d.back_offset_y : fallbackDoc.backOffsetY,
-      palette: Array.isArray(d?.palette) ? (d.palette as string[]) : fallbackDoc.palette,
-      pages: Array.isArray(d?.pages) && d.pages.length > 0 ? (d.pages as StudioDoc['pages']) : fallbackDoc.pages,
-      customTemplates: Array.isArray(d?.custom_templates)
-        ? (d.custom_templates as StudioDoc['customTemplates'])
-        : fallbackDoc.customTemplates,
-      church,
-      rotations,
-      bulletins,
-      activeBulletinId: active.id,
-      data: {
-        ...church,
-        date: active.date,
-        issue: active.issue,
-        sermon: active.sermon,
-        services: active.services,
-        news: active.news,
-        serveNext: active.serveNext,
-        cleaning: active.cleaning,
-        message: active.message,
-        vars: Object.keys(active.vars || {}).length ? active.vars : snapshotRotationVars(rotations),
+      status: 'ok',
+      doc: {
+        ...fallbackDoc,
+        templateId: d?.template_id ? String(d.template_id) : fallbackDoc.templateId,
+        format: d?.layout_type === 'bifold-a4' ? 'bifold-a4' : fallbackDoc.format,
+        foldWidths: Array.isArray(d?.fold_widths) ? (d.fold_widths as [number, number, number]) : fallbackDoc.foldWidths,
+        safeMargin: typeof d?.safe_margin_mm === 'number' ? d.safe_margin_mm : fallbackDoc.safeMargin,
+        backOffsetX: typeof d?.back_offset_x === 'number' ? d.back_offset_x : fallbackDoc.backOffsetX,
+        backOffsetY: typeof d?.back_offset_y === 'number' ? d.back_offset_y : fallbackDoc.backOffsetY,
+        palette: Array.isArray(d?.palette) ? (d.palette as string[]) : fallbackDoc.palette,
+        pages: Array.isArray(d?.pages) && d.pages.length > 0 ? (d.pages as StudioDoc['pages']) : fallbackDoc.pages,
+        customTemplates: Array.isArray(d?.custom_templates)
+          ? (d.custom_templates as StudioDoc['customTemplates'])
+          : fallbackDoc.customTemplates,
+        church,
+        rotations,
+        bulletins,
+        activeBulletinId: active.id,
+        data: {
+          ...church,
+          date: active.date,
+          issue: active.issue,
+          sermon: active.sermon,
+          services: active.services,
+          news: active.news,
+          serveNext: active.serveNext,
+          cleaning: active.cleaning,
+          message: active.message,
+          vars: Object.keys(active.vars || {}).length ? active.vars : snapshotRotationVars(rotations),
+        },
+        updatedAt: Date.now(),
       },
-      updatedAt: Date.now(),
     };
-  } catch {
-    return null;
+  } catch (e) {
+    return { status: 'error', error: e instanceof Error ? e.message : '클라우드 불러오기 오류' };
   }
 }
 
