@@ -29,6 +29,7 @@ export function DataManagementPage({
   const [newMembersRaw, setNewMembersRaw] = useState('');
   const [newAuto, setNewAuto] = useState(true);
   const [memberDrafts, setMemberDrafts] = useState<Record<string, string>>({});
+  const [editingGroupIds, setEditingGroupIds] = useState<Record<string, boolean>>({});
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editingTitleVal, setEditingTitleVal] = useState('');
 
@@ -141,6 +142,7 @@ export function DataManagementPage({
   };
 
   const deleteGroup = (group: RotationGroup) => {
+    if (!window.confirm(`"${group.title}" 로테이션 항목과 명단을 삭제할까요?`)) return;
     const next = rotations.filter((r) => r.id !== group.id);
     onChangeRotations(next);
     onNotify(`"{{${group.title}}}" 로테이션 항목을 삭제했습니다.`);
@@ -244,6 +246,7 @@ export function DataManagementPage({
                   const currentVal = g.members[safeIdx] ?? '—';
                   const nextIdx = g.members.length > 0 ? (g.auto ? (safeIdx + 1) % g.members.length : safeIdx) : 0;
                   const nextVal = g.members[nextIdx] ?? '—';
+                  const isEditing = Boolean(editingGroupIds[g.id]);
 
                   return (
                     <article key={g.id} className="rot-card">
@@ -299,13 +302,25 @@ export function DataManagementPage({
                           </button>
                           <button
                             type="button"
-                            className="btn-icon"
-                            onClick={() => deleteGroup(g)}
-                            title="로테이션 항목 삭제"
-                            aria-label={`${g.title} 삭제`}
+                            className={`rot-edit-toggle${isEditing ? ' active' : ''}`}
+                            onClick={() =>
+                              setEditingGroupIds((prev) => ({ ...prev, [g.id]: !prev[g.id] }))
+                            }
+                            aria-pressed={isEditing}
                           >
-                            ×
+                            {isEditing ? '완료' : '편집'}
                           </button>
+                          {isEditing && (
+                            <button
+                              type="button"
+                              className="btn-icon"
+                              onClick={() => deleteGroup(g)}
+                              title="로테이션 항목 삭제"
+                              aria-label={`${g.title} 삭제`}
+                            >
+                              ×
+                            </button>
+                          )}
                         </div>
                       </div>
 
@@ -345,46 +360,50 @@ export function DataManagementPage({
                                   <span className="rot-idx">{idx + 1}</span>
                                   <span>{m}</span>
                                 </button>
-                                <div className="rot-member-ops">
-                                  <button
-                                    type="button"
-                                    disabled={idx === 0}
-                                    onClick={() => moveMember(g, idx, -1)}
-                                    title="앞으로 이동"
-                                  >
-                                    ‹
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={idx === g.members.length - 1}
-                                    onClick={() => moveMember(g, idx, 1)}
-                                    title="뒤로 이동"
-                                  >
-                                    ›
-                                  </button>
-                                  <button type="button" onClick={() => removeMember(g, idx)} title="명단에서 삭제">
-                                    ×
-                                  </button>
-                                </div>
+                                {isEditing && (
+                                  <div className="rot-member-ops">
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      onClick={() => moveMember(g, idx, -1)}
+                                      title="앞으로 이동"
+                                    >
+                                      ‹
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === g.members.length - 1}
+                                      onClick={() => moveMember(g, idx, 1)}
+                                      title="뒤로 이동"
+                                    >
+                                      ›
+                                    </button>
+                                    <button type="button" onClick={() => removeMember(g, idx)} title="명단에서 삭제">
+                                      ×
+                                    </button>
+                                  </div>
+                                )}
                               </div>
                             );
                           })
                         )}
                       </div>
 
-                      <div className="rot-add-row">
-                        <input
-                          value={memberDrafts[g.id] || ''}
-                          onChange={(e) => setMemberDrafts((prev) => ({ ...prev, [g.id]: e.target.value }))}
-                          placeholder="이름 추가 (쉼표로 여러 명 가능)"
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') addMembersToGroup(g);
-                          }}
-                        />
-                        <button type="button" className="btn-sm" onClick={() => addMembersToGroup(g)}>
-                          + 추가
-                        </button>
-                      </div>
+                      {(isEditing || g.members.length === 0) && (
+                        <div className="rot-add-row">
+                          <input
+                            value={memberDrafts[g.id] || ''}
+                            onChange={(e) => setMemberDrafts((prev) => ({ ...prev, [g.id]: e.target.value }))}
+                            placeholder="이름 추가 (쉼표로 여러 명 가능)"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') addMembersToGroup(g);
+                            }}
+                          />
+                          <button type="button" className="btn-sm" onClick={() => addMembersToGroup(g)}>
+                            + 추가
+                          </button>
+                        </div>
+                      )}
                     </article>
                   );
                 })}

@@ -3923,6 +3923,26 @@ button:disabled {
   gap: 6px;
   flex: none;
 }
+.rot-edit-toggle {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-border);
+  background: #fff;
+  color: var(--ui-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rot-edit-toggle:hover {
+  color: var(--ui-ink);
+  border-color: #cbd5e1;
+}
+.rot-edit-toggle.active {
+  background: var(--ui-ink);
+  border-color: var(--ui-ink);
+  color: #fff;
+}
 
 .rot-status-bar {
   display: flex;
@@ -3984,25 +4004,26 @@ button:disabled {
 .rot-member-pick {
   border: 0;
   background: transparent;
-  padding: 5px 8px;
+  padding: 7px 11px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 12.5px;
+  gap: 6px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--ui-ink);
+  cursor: pointer;
 }
 .rot-member-chip.active .rot-member-pick {
   font-weight: 700;
   color: var(--ui-accent);
 }
 .rot-idx {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   border-radius: 99px;
   background: var(--ui-subtle);
   color: var(--ui-muted);
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 700;
   display: inline-grid;
   place-items: center;
@@ -4016,13 +4037,14 @@ button:disabled {
   border-left: 1px solid var(--ui-border);
 }
 .rot-member-ops button {
-  width: 22px;
-  height: 28px;
+  width: 28px;
+  height: 32px;
   border: 0;
   background: transparent;
   color: var(--ui-muted);
-  font-size: 12px;
+  font-size: 13px;
   padding: 0;
+  cursor: pointer;
 }
 .rot-member-ops button:hover:not(:disabled) {
   background: rgba(15, 23, 42, 0.06);
