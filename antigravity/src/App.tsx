@@ -65,6 +65,45 @@ type PendingTemplateConfirm =
   | { kind: 'builtin'; id: string; name: string }
   | { kind: 'custom'; id: string; name: string };
 
+interface ToastState {
+  message: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
+interface PendingNextWeekConfirm {
+  date: string;
+  issue: string;
+  changes: Array<{ title: string; from: string; to: string }>;
+}
+
+interface PendingDeleteBulletinConfirm {
+  id: string;
+  date: string;
+  issue: string;
+  isLatest: boolean;
+  prevDate?: string;
+  prevIssue?: string;
+}
+
+/** 최신 주보를 잘못 만들어 삭제할 때 Auto 로테이션 커서를 이전 주보 기준으로 원복 */
+function restoreRotationsForBulletin(
+  rotations: RotationGroup[],
+  prevVars: Record<string, string>,
+): RotationGroup[] {
+  return rotations.map((g) => {
+    if (!g.auto || g.members.length === 0) return g;
+    const prevName = prevVars[g.title];
+    if (prevName) {
+      const found = g.members.indexOf(prevName);
+      if (found >= 0) return { ...g, activeIndex: found };
+    }
+    const len = g.members.length;
+    const prevIdx = (g.activeIndex - 1 + len) % len;
+    return { ...g, activeIndex: prevIdx };
+  });
+}
+
 /** Keep church, active bulletin (with slug/status/vars preserved), and projected data cleanly in sync */
 function syncDocData(doc: StudioDoc, nextData: BulletinData): StudioDoc {
   const church = extractChurchInfo(nextData);
@@ -122,10 +161,12 @@ export default function App() {
   const [fitMap, setFitMap] = useState<Record<string, FitStatus>>({});
   const [showContentDrawer, setShowContentDrawer] = useState(false);
   const [pendingTemplate, setPendingTemplate] = useState<PendingTemplateConfirm | null>(null);
+  const [pendingNextWeek, setPendingNextWeek] = useState<PendingNextWeekConfirm | null>(null);
+  const [pendingDeleteBulletin, setPendingDeleteBulletin] = useState<PendingDeleteBulletinConfirm | null>(null);
   const [isPrinting, setIsPrinting] = useState(false);
   const [storageLabel, setStorageLabel] = useState('저장됨');
   const [saveErr, setSaveErr] = useState('');
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState<ToastState | null>(null);
 
   const mode: StudioMode = route.page === 'design' ? 'design' : 'weekly';
 
@@ -133,6 +174,7 @@ export default function App() {
   const futureRef = useRef<StudioDoc[]>([]);
   const lastCoalesceRef = useRef({ key: '', time: 0 });
   const cloudSyncTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const clipboardRef = useRef<StudioEl[]>([]);
   const docRef = useRef(doc);
   docRef.current = doc;
@@ -324,11 +366,16 @@ export default function App() {
     });
   }, []);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((cur) => (cur === msg ? '' : cur));
-    }, 2400);
+  const notify = useCallback((msg: string, action?: { label: string; onAction: () => void }) => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    setToast({ message: msg, actionLabel: action?.label, onAction: action?.onAction });
+    toastTimerRef.current = window.setTimeout(
+      () => {
+        toastTimerRef.current = null;
+        setToast(null);
+      },
+      action ? 6500 : 2400,
+    );
   }, []);
 
   const scheduleCloudSync = useCallback(
@@ -379,21 +426,25 @@ export default function App() {
     const prev = pastRef.current.pop();
     if (!prev) return;
     futureRef.current.push(docRef.current);
-    docRef.current = prev;
-    setDoc(prev);
-    scheduleSaveDoc(prev, setSaveErr);
+    const stamped: StudioDoc = { ...prev, updatedAt: Date.now() };
+    docRef.current = stamped;
+    setDoc(stamped);
+    scheduleSaveDoc(stamped, setSaveErr);
+    scheduleCloudSync(stamped);
     setSelectedIds([]);
-  }, []);
+  }, [scheduleCloudSync]);
 
   const redo = useCallback(() => {
     const next = futureRef.current.pop();
     if (!next) return;
     pastRef.current.push(docRef.current);
-    docRef.current = next;
-    setDoc(next);
-    scheduleSaveDoc(next, setSaveErr);
+    const stamped: StudioDoc = { ...next, updatedAt: Date.now() };
+    docRef.current = stamped;
+    setDoc(stamped);
+    scheduleSaveDoc(stamped, setSaveErr);
+    scheduleCloudSync(stamped);
     setSelectedIds([]);
-  }, []);
+  }, [scheduleCloudSync]);
 
   const updateCurrentPageElements = useCallback(
     (nextEls: StudioEl[], commit: boolean, coalesceKey = '') => {
@@ -784,6 +835,27 @@ export default function App() {
   const createNextWeekBulletin = useCallback(() => {
     const cur = docRef.current;
     const { bulletin: nextB, nextRotations } = buildNextWeeklyBulletin(cur.bulletins, cur.rotations);
+    const changes = cur.rotations
+      .map((r, i) => {
+        if (!r.auto || r.members.length === 0) return null;
+        const from = r.members[Math.min(r.activeIndex, r.members.length - 1)] ?? '';
+        const nr = nextRotations[i];
+        const to = nr && nr.members.length > 0 ? nr.members[Math.min(nr.activeIndex, nr.members.length - 1)] ?? '' : '';
+        if (!to || from === to) return null;
+        return { title: r.title, from, to };
+      })
+      .filter((x): x is { title: string; from: string; to: string } => x !== null);
+    setPendingNextWeek({
+      date: nextB.date,
+      issue: nextB.issue,
+      changes,
+    });
+  }, []);
+
+  const confirmCreateNextWeek = useCallback(() => {
+    setPendingNextWeek(null);
+    const cur = docRef.current;
+    const { bulletin: nextB, nextRotations } = buildNextWeeklyBulletin(cur.bulletins, cur.rotations);
     const nextBulletins = [nextB, ...cur.bulletins];
     const nextData = composeBulletinData(cur.church, nextB);
     commitDoc({
@@ -797,8 +869,14 @@ export default function App() {
     setSelectedIds([]);
     setFitMap({});
     const autoCount = nextRotations.filter((r) => r.auto && r.members.length > 0).length;
-    notify(`${nextB.date} (${nextB.issue}) 새 주보를 만들었습니다. (Auto 로테이션 ${autoCount}개 자동 순환)`);
-  }, [commitDoc, notify]);
+    notify(`${nextB.date} (${nextB.issue}) 새 주보 생성 · Auto ${autoCount}개 순환`, {
+      label: '되돌리기',
+      onAction: () => {
+        undo();
+        notify('다음 주 주보 생성과 로테이션 순환을 되돌렸습니다.');
+      },
+    });
+  }, [commitDoc, notify, undo]);
 
   const handleChangeRotations = useCallback(
     (nextRotations: RotationGroup[], renamed?: { oldTitle: string; newTitle: string }) => {
@@ -912,14 +990,38 @@ export default function App() {
     [notify],
   );
 
-  const deleteBulletin = useCallback(
-    (id: string) => {
+  const deleteBulletin = useCallback((id: string) => {
+    const cur = docRef.current;
+    const sorted = sortBulletinsDesc(cur.bulletins);
+    const target = sorted.find((b) => b.id === id);
+    if (!target || sorted.length <= 1) return;
+    const isLatest = sorted[0]?.id === id;
+    const prev = sorted.find((b) => b.id !== id);
+    setPendingDeleteBulletin({
+      id: target.id,
+      date: target.date,
+      issue: target.issue,
+      isLatest,
+      prevDate: prev?.date,
+      prevIssue: prev?.issue,
+    });
+  }, []);
+
+  const confirmDeleteBulletin = useCallback(
+    (rollbackRotations: boolean) => {
+      if (!pendingDeleteBulletin) return;
+      const targetId = pendingDeleteBulletin.id;
+      setPendingDeleteBulletin(null);
       const cur = docRef.current;
-      const remaining = cur.bulletins.filter((b) => b.id !== id);
+      const remaining = cur.bulletins.filter((b) => b.id !== targetId);
       if (!remaining.length) return;
       const fallback = sortBulletinsDesc(remaining)[0];
+      const nextRotations = rollbackRotations
+        ? restoreRotationsForBulletin(cur.rotations, fallback.vars || {})
+        : cur.rotations;
       commitDoc({
         ...cur,
+        rotations: nextRotations,
         bulletins: remaining,
         activeBulletinId: fallback.id,
         title: `${fallback.date} 주일예배 주보`,
@@ -927,9 +1029,20 @@ export default function App() {
       });
       setSelectedIds([]);
       setFitMap({});
-      notify('선택한 주차 주보를 삭제했습니다.');
+      notify(
+        rollbackRotations
+          ? '최신 주보를 삭제하고 로테이션 순번을 이전 주로 되돌렸습니다.'
+          : '선택한 주차 주보를 삭제했습니다.',
+        {
+          label: '되돌리기',
+          onAction: () => {
+            undo();
+            notify('주보 삭제를 되돌렸습니다.');
+          },
+        },
+      );
     },
-    [commitDoc, notify],
+    [pendingDeleteBulletin, commitDoc, notify, undo],
   );
 
   const updateBulletinData = useCallback(
@@ -1109,6 +1222,8 @@ export default function App() {
         setShowContentDrawer(false);
         setShowMobileMenu(false);
         setPendingTemplate(null);
+        setPendingNextWeek(null);
+        setPendingDeleteBulletin(null);
         return;
       }
 
@@ -1828,7 +1943,101 @@ export default function App() {
           </div>
         )}
 
-        {toast && <div className="studio-toast">{toast}</div>}
+        {/* Next Week Creation Confirmation Dialog */}
+        {pendingNextWeek && (
+          <div className="modal-backdrop center" onPointerDown={() => setPendingNextWeek(null)}>
+            <div className="confirm-modal" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+              <h3>다음 주 주보를 만들까요?</h3>
+              <p>
+                <strong>
+                  {pendingNextWeek.date} ({pendingNextWeek.issue})
+                </strong>{' '}
+                새 주보를 생성합니다. 지난 주보는 그대로 보관됩니다.
+              </p>
+              {pendingNextWeek.changes.length > 0 && (
+                <ul className="confirm-preview-list" aria-label="자동 순환 로테이션 미리보기">
+                  {pendingNextWeek.changes.map((c) => (
+                    <li key={c.title}>
+                      <span className="cp-label">{c.title}</span>
+                      <span className="cp-change">
+                        {c.from} → <b>{c.to}</b>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="confirm-subnote">잘못 만들어도 바로 &lsquo;되돌리기&rsquo;로 원복할 수 있습니다.</p>
+              <div className="confirm-actions">
+                <button type="button" className="btn-sm" onClick={() => setPendingNextWeek(null)}>
+                  취소
+                </button>
+                <button type="button" className="btn-sm primary-sm" onClick={confirmCreateNextWeek}>
+                  다음 주 만들기
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Bulletin Delete Confirmation Dialog (with optional rotation rollback for latest week) */}
+        {pendingDeleteBulletin && (
+          <div className="modal-backdrop center" onPointerDown={() => setPendingDeleteBulletin(null)}>
+            <div className="confirm-modal" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+              <h3>주보를 삭제할까요?</h3>
+              <p>
+                <strong>
+                  {pendingDeleteBulletin.date} ({pendingDeleteBulletin.issue})
+                </strong>{' '}
+                주보를 삭제합니다.
+                {pendingDeleteBulletin.isLatest && pendingDeleteBulletin.prevDate && (
+                  <>
+                    <br />
+                    가장 최근 주보이므로 Auto 로테이션 순번도 이전 주보(
+                    <strong>{pendingDeleteBulletin.prevDate}</strong>) 기준으로 함께 되돌릴 수 있습니다.
+                  </>
+                )}
+              </p>
+              <div className="confirm-actions">
+                <button type="button" className="btn-sm" onClick={() => setPendingDeleteBulletin(null)}>
+                  취소
+                </button>
+                {pendingDeleteBulletin.isLatest ? (
+                  <>
+                    <button type="button" className="btn-sm" onClick={() => confirmDeleteBulletin(false)}>
+                      주보만 삭제
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-sm primary-sm"
+                      onClick={() => confirmDeleteBulletin(true)}
+                    >
+                      주보 삭제 · 로테이션도 되돌리기
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-sm primary-sm"
+                    onClick={() => confirmDeleteBulletin(false)}
+                  >
+                    삭제
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {toast && (
+          <div className="studio-toast" role="status" aria-live="polite">
+            <span>{toast.message}</span>
+            {toast.actionLabel && toast.onAction && (
+              <button type="button" className="studio-toast-action" onClick={toast.onAction}>
+                {toast.actionLabel}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {isPrinting && (

@@ -3193,6 +3193,9 @@ button:disabled {
   bottom: 92px;
   left: 50%;
   transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
   background: #171b24;
   color: #fff;
   padding: 8px 16px;
@@ -3201,6 +3204,56 @@ button:disabled {
   font-weight: 500;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.25);
   z-index: 90;
+}
+.studio-toast-action {
+  border: 0;
+  background: #3b82f6;
+  color: #fff;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.studio-toast-action:hover {
+  background: #2563eb;
+}
+.confirm-preview-list {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  list-style: none;
+  border-radius: 8px;
+  background: #f8fafc;
+  border: 1px solid var(--ui-border);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 12.5px;
+}
+.confirm-preview-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.confirm-preview-list .cp-label {
+  color: var(--ui-muted);
+  font-weight: 600;
+}
+.confirm-preview-list .cp-change {
+  color: var(--ui-ink);
+  font-weight: 600;
+}
+.confirm-preview-list .cp-change b {
+  color: var(--ui-accent);
+}
+.confirm-subnote {
+  margin: 0 0 14px;
+  font-size: 12px;
+  color: var(--ui-muted);
 }
 
 /* ========== Mobile Controls & Responsive Breakpoints ========== */
