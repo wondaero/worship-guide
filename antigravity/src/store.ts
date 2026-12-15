@@ -206,6 +206,12 @@ export function defaultBulletinData(): BulletinData {
         body: '"우리 교회가 다음 세대까지 생명으로 이어지기를" 함께 기도합니다.',
       },
       {
+        id: 'n-acc',
+        title: '통장 안내',
+        numbered: false,
+        body: '{{통장안내}}',
+      },
+      {
         id: 'n2',
         title: '교회 사역 및 모임 안내',
         numbered: true,
@@ -241,6 +247,7 @@ export function defaultBulletinData(): BulletinData {
       { id: 'wt7', name: '수요 예배', time: '19:30', place: '본당' },
       { id: 'wt8', name: '금요 기도회', time: '19:30', place: '본당' },
       { id: 'wt9', name: '새벽 기도회', time: '06:00', place: '본당' },
+      { id: 'wt10', name: '소그룹\n주중 모임', time: '정해진 시간 & 정해진 장소', place: '' },
     ],
     accounts: [
       { id: 'ac1', purpose: '십일조·감사', bank: '우리', number: '0000-000-000000', holder: '샘플교회' },
@@ -256,11 +263,11 @@ export function defaultBulletinData(): BulletinData {
       intro:
         '어느 시대에나 변함없이 일하시는 하나님의 행하심을 보고, 그 일에 기쁨으로 동참하기를 열망합니다. 예수 그리스도의 삶이 우리 공동체를 통해 살아지기를 소망합니다.',
       goals: [
-        '무엇보다도 하나님과의 친밀한 관계를 추구합니다.',
-        '마음을 다하여 신령과 진정으로 예배하기를 소원합니다.',
-        '말씀을 통해 예수님의 성품을 닮아가기를 추구합니다.',
-        '서로 사랑하며 함께 세워지는 공동체를 이룹니다.',
-        '다음 세대와 세계 선교를 위해 쓰임받기를 소망합니다.',
+        '무엇보다도 하나님과의 **친밀한 사랑의 관계**를 추구합니다.',
+        '마음을 다하여 **신령과 진정으로 예배**하기를 소원합니다.',
+        '말씀을 통해 **예수님의 성품**을 닮아가기를 추구합니다.',
+        '서로 사랑하며 함께 세워지는 **건강한 공동체**를 이룹니다.',
+        '다음 세대와 **세계 선교**를 위해 쓰임받기를 소망합니다.',
       ],
     },
     message: {

@@ -34,6 +34,29 @@ export const QrCodeImg = memo(function QrCodeImg({
   return <img src={src} alt="QR" className="qr-img" draggable={false} decoding="async" />;
 });
 
+/** **단어** 구간만 손글씨 강조 폰트로 렌더링 (교회비전 1~6 핵심어 강조용) */
+function renderEmphasizedText(text: string) {
+  if (!text.includes('**')) return text;
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <span key={idx} className="db-hand-em">
+          {part.slice(2, -2)}
+        </span>
+      );
+    }
+    return part;
+  });
+}
+
+function isAccountsSection(title: string, body: string): boolean {
+  const trimmed = body.trim();
+  if (/^\{\{\s*(통장안내|헌금계좌)\s*\}\}$/.test(trimmed)) return true;
+  if (!trimmed && (title.includes('통장') || title.includes('계좌'))) return true;
+  return false;
+}
+
 export const DataBlockView = memo(function DataBlockView({ el, data: rawData }: { el: StudioEl; data: BulletinData }) {
   const data = useMemo(() => resolveBulletinDataVars(rawData), [rawData]);
   const accent = el.accentColor || '#6f7548';
@@ -62,13 +85,29 @@ export const DataBlockView = memo(function DataBlockView({ el, data: rawData }: 
       return (
         <table className="db-times" style={vars}>
           <tbody>
-            {data.worshipTimes.map((w) => (
-              <tr key={w.id}>
-                <th>{w.name}</th>
-                <td className="t">{w.time}</td>
-                <td className="p">{w.place}</td>
-              </tr>
-            ))}
+            {data.worshipTimes.map((w) => {
+              const hasTime = Boolean(w.time.trim());
+              const hasPlace = Boolean(w.place.trim());
+              return (
+                <tr key={w.id}>
+                  <th>{w.name}</th>
+                  {hasTime && !hasPlace ? (
+                    <td className="t span" colSpan={2}>
+                      {w.time}
+                    </td>
+                  ) : !hasTime && hasPlace ? (
+                    <td className="p span" colSpan={2}>
+                      {w.place}
+                    </td>
+                  ) : (
+                    <>
+                      <td className="t">{w.time}</td>
+                      <td className="p">{w.place}</td>
+                    </>
+                  )}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       );
@@ -90,7 +129,7 @@ export const DataBlockView = memo(function DataBlockView({ el, data: rawData }: 
         <table className="db-clean" style={vars}>
           <thead>
             <tr>
-              <th>구역</th>
+              <th>구분</th>
               <th>담당</th>
             </tr>
           </thead>
@@ -109,6 +148,29 @@ export const DataBlockView = memo(function DataBlockView({ el, data: rawData }: 
       return (
         <div className="db-news" style={vars}>
           {data.news.map((g, idx) => {
+            if (isAccountsSection(g.title, g.body)) {
+              return (
+                <section key={g.id} className="db-news-sec">
+                  <h4>
+                    <span className="db-num">{idx + 1}</span>
+                    <span>{g.title}</span>
+                  </h4>
+                  <table className="db-accounts db-accounts-inline">
+                    <tbody>
+                      {data.accounts.map((a) => (
+                        <tr key={a.id}>
+                          <th>
+                            {a.purpose}({a.bank})
+                          </th>
+                          <td className="num">{a.number}</td>
+                          <td className="holder">{a.holder}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              );
+            }
             const lines = g.body.split('\n').filter((l) => l.trim());
             const grouped: { main: string; subs: string[] }[] = [];
             if (g.numbered) {
@@ -159,7 +221,7 @@ export const DataBlockView = memo(function DataBlockView({ el, data: rawData }: 
             {data.accounts.map((a) => (
               <tr key={a.id}>
                 <th>
-                  {a.purpose} ({a.bank})
+                  {a.purpose}({a.bank})
                 </th>
                 <td className="num">{a.number}</td>
                 <td className="holder">{a.holder}</td>
@@ -193,10 +255,7 @@ export const DataBlockView = memo(function DataBlockView({ el, data: rawData }: 
                     <li key={r.id} className="db-sermon-inline">
                       {data.sermon.series && <p className="db-series">{data.sermon.series}</p>}
                       <p className="db-stitle">{data.sermon.title}</p>
-                      <p className="db-sref">
-                        본문: {data.sermon.scripture}
-                        {data.sermon.preacher ? ` · ${data.sermon.preacher}` : ''}
-                      </p>
+                      <p className="db-sref">본문: {data.sermon.scripture}</p>
                     </li>
                   ) : (
                     <li key={r.id} className="db-order-row">
@@ -230,7 +289,7 @@ export const DataBlockView = memo(function DataBlockView({ el, data: rawData }: 
             {data.vision.goals.map((g, i) => (
               <li key={i} className={i % 2 === 1 ? 'alt' : ''}>
                 <span className="db-gnum">{i + 1}</span>
-                <span>{g}</span>
+                <span>{renderEmphasizedText(g)}</span>
               </li>
             ))}
           </ol>

@@ -35,6 +35,8 @@ interface ThemeSpec {
   headerStyle: 'pill' | 'editorial' | 'card' | 'underline';
   coverFrame?: boolean;
   topAccentBar?: boolean;
+  cleanCover?: boolean;
+  integratedAccounts?: boolean;
 }
 
 function makeHeader(
@@ -211,7 +213,7 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
       softColor: spec.soft,
       autoFit: true,
     }),
-    ...makeHeader(spec, 7, 148, 83, '청소 안내', 'SERVICE', true),
+    ...makeHeader(spec, 7, 148, 83, '청소 안내', 'SERVICE', false),
     createEl('data', {
       name: '청소 안내 표',
       x: 7,
@@ -230,40 +232,61 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
   );
 
   // --- PANEL 1: 뒷표지 (97..197mm -> usable x:104, w:86) ---
-  frontEls.push(
-    ...makeHeader(spec, 104, 10, 86, '교회소식', 'ANNOUNCEMENT', false),
-    createEl('data', {
-      name: '교회소식 목록',
-      x: 104,
-      y: 21,
-      w: 86,
-      h: 132,
-      dataKind: 'news',
-      font: spec.bodyFont,
-      fontSize: 8.2,
-      color: spec.ink,
-      accentColor: spec.primary,
-      accent2Color: spec.secondary,
-      softColor: spec.soft,
-      autoFit: true,
-    }),
-    ...makeHeader(spec, 104, 158, 86, '헌금 계좌 안내', 'OFFERING', true),
-    createEl('data', {
-      name: '헌금 계좌 표',
-      x: 104,
-      y: 168,
-      w: 86,
-      h: 32,
-      dataKind: 'accounts',
-      font: spec.bodyFont,
-      fontSize: 8,
-      color: spec.ink,
-      accentColor: spec.primary,
-      accent2Color: spec.secondary,
-      softColor: spec.soft,
-      autoFit: true,
-    }),
-  );
+  if (spec.integratedAccounts) {
+    frontEls.push(
+      ...makeHeader(spec, 104, 10, 86, '교회소식', 'ANNOUNCEMENT', false),
+      createEl('data', {
+        name: '교회소식 · 통장안내',
+        x: 104,
+        y: 21,
+        w: 86,
+        h: 179,
+        dataKind: 'news',
+        font: spec.bodyFont,
+        fontSize: 8.1,
+        color: spec.ink,
+        accentColor: spec.primary,
+        accent2Color: spec.secondary,
+        softColor: spec.soft,
+        autoFit: true,
+      }),
+    );
+  } else {
+    frontEls.push(
+      ...makeHeader(spec, 104, 10, 86, '교회소식', 'ANNOUNCEMENT', false),
+      createEl('data', {
+        name: '교회소식 목록',
+        x: 104,
+        y: 21,
+        w: 86,
+        h: 132,
+        dataKind: 'news',
+        font: spec.bodyFont,
+        fontSize: 8.2,
+        color: spec.ink,
+        accentColor: spec.primary,
+        accent2Color: spec.secondary,
+        softColor: spec.soft,
+        autoFit: true,
+      }),
+      ...makeHeader(spec, 104, 158, 86, '헌금 계좌 안내', 'OFFERING', true),
+      createEl('data', {
+        name: '헌금 계좌 표',
+        x: 104,
+        y: 168,
+        w: 86,
+        h: 32,
+        dataKind: 'accounts',
+        font: spec.bodyFont,
+        fontSize: 8,
+        color: spec.ink,
+        accentColor: spec.primary,
+        accent2Color: spec.secondary,
+        softColor: spec.soft,
+        autoFit: true,
+      }),
+    );
+  }
 
   // --- PANEL 2: 앞표지 (197..297mm -> usable x:204, w:86) ---
   if (spec.coverFrame) {
@@ -286,9 +309,9 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
   frontEls.push(
     createEl('data', {
       name: '표지 호수 · 날짜',
-      x: 205,
-      y: 10.5,
-      w: 84,
+      x: spec.cleanCover ? 197 : 205,
+      y: spec.cleanCover ? 9 : 10.5,
+      w: spec.cleanCover ? 100 : 84,
       h: 8,
       dataKind: 'cover-meta',
       font: spec.bodyFont,
@@ -298,22 +321,30 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
       accent2Color: spec.secondary,
       softColor: spec.soft,
     }),
-    createEl('icon', {
-      name: '표지 장식 아이콘',
-      x: 237,
-      y: 23,
-      w: 20,
-      h: 16,
-      iconId: spec.coverIcon,
-      color: spec.primary,
-      opacity: 0.85,
-    }),
+  );
+
+  if (!spec.cleanCover && spec.coverIcon) {
+    frontEls.push(
+      createEl('icon', {
+        name: '표지 장식 아이콘',
+        x: 237,
+        y: 23,
+        w: 20,
+        h: 16,
+        iconId: spec.coverIcon,
+        color: spec.primary,
+        opacity: 0.85,
+      }),
+    );
+  }
+
+  frontEls.push(
     createEl('text', {
       name: '올해 주제',
       x: 205,
-      y: 42,
+      y: spec.cleanCover ? 24 : 42,
       w: 84,
-      h: 14,
+      h: spec.cleanCover ? 12 : 14,
       text: data.yearTitle,
       dataField: 'yearTitle',
       font: spec.handFont,
@@ -327,7 +358,7 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
     createEl('text', {
       name: '표어 부제',
       x: 205,
-      y: 56,
+      y: spec.cleanCover ? 37 : 56,
       w: 84,
       h: 7,
       text: data.yearLead,
@@ -341,15 +372,15 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
     createEl('text', {
       name: '표지 말씀 캘리',
       x: 205,
-      y: 67,
+      y: spec.cleanCover ? 46 : 67,
       w: 84,
-      h: 44,
+      h: spec.cleanCover ? 50 : 44,
       text: data.coverVerse,
       dataField: 'coverVerse',
       font: spec.brushFont,
       fontSize: spec.brushFont === 'Nanum Brush Script' ? 26 : 16,
       fontWeight: 700,
-      color: spec.primary,
+      color: spec.cleanCover ? spec.ink : spec.primary,
       align: 'center',
       valign: 'middle',
       lineHeight: 1.25,
@@ -358,7 +389,7 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
     createEl('text', {
       name: '표지 말씀 장절',
       x: 205,
-      y: 112,
+      y: spec.cleanCover ? 97 : 112,
       w: 84,
       h: 7,
       text: data.coverVerseRef,
@@ -370,22 +401,30 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
       valign: 'middle',
       letterSpacing: 0.08,
     }),
-    createEl('icon', {
-      name: '표지 구분 장식',
-      x: 215,
-      y: 121,
-      w: 64,
-      h: 7,
-      iconId: 'divider-ornament',
-      color: spec.secondary,
-      opacity: 0.7,
-    }),
+  );
+
+  if (!spec.cleanCover) {
+    frontEls.push(
+      createEl('icon', {
+        name: '표지 구분 장식',
+        x: 215,
+        y: 121,
+        w: 64,
+        h: 7,
+        iconId: 'divider-ornament',
+        color: spec.secondary,
+        opacity: 0.7,
+      }),
+    );
+  }
+
+  frontEls.push(
     createEl('data', {
       name: '교회 기본정보',
       x: 205,
-      y: 131,
+      y: spec.cleanCover ? 114 : 131,
       w: 84,
-      h: 39,
+      h: spec.cleanCover ? 52 : 39,
       dataKind: 'church-info',
       font: spec.bodyFont,
       fontSize: 8,
@@ -397,10 +436,10 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
     }),
     createEl('qr', {
       name: '유튜브 QR',
-      x: 222,
-      y: 174,
-      w: 19,
-      h: 24,
+      x: 221,
+      y: 173,
+      w: 20,
+      h: 25,
       qrUrl: data.youtubeUrl,
       qrLabel: '유튜브',
       color: spec.ink,
@@ -408,13 +447,13 @@ function buildTrifoldFromSpec(spec: ThemeSpec, data: BulletinData): { pages: Stu
       fontSize: 7,
     }),
     createEl('qr', {
-      name: '모바일 주보 QR',
+      name: '카카오톡 QR',
       x: 253,
-      y: 174,
-      w: 19,
-      h: 24,
+      y: 173,
+      w: 20,
+      h: 25,
       qrUrl: '',
-      qrLabel: '모바일 주보',
+      qrLabel: '카카오톡',
       color: spec.ink,
       accentColor: spec.secondary,
       fontSize: 7,
@@ -558,7 +597,9 @@ const SPECS: Array<{
       brushFont: 'Nanum Brush Script',
       coverIcon: 'olive-branch',
       headerStyle: 'pill',
-      coverFrame: true,
+      coverFrame: false,
+      cleanCover: true,
+      integratedAccounts: true,
     },
   },
   {

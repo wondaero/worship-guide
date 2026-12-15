@@ -303,25 +303,27 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
         {/* Church News */}
         <section className="pv-section">
           <h2 style={{ color: accent }}>교회 소식</h2>
-          {data.news.map((n, idx) => (
-            <div key={n.id} className="pv-news-block">
-              <h4>
-                <span className="pv-num" style={{ background: accent2 }}>
-                  {idx + 1}
-                </span>
-                {n.title}
-              </h4>
-              {n.body
-                .split('\n')
-                .filter((l) => l.trim())
-                .map((line, i) => (
-                  <p key={i}>
-                    {n.numbered && !line.trim().startsWith('-') ? `${i + 1}. ` : ''}
-                    {line}
-                  </p>
-                ))}
-            </div>
-          ))}
+          {data.news
+            .filter((n) => !/^\{\{\s*(통장안내|헌금계좌)\s*\}\}$/.test(n.body.trim()))
+            .map((n, idx) => (
+              <div key={n.id} className="pv-news-block">
+                <h4>
+                  <span className="pv-num" style={{ background: accent2 }}>
+                    {idx + 1}
+                  </span>
+                  {n.title}
+                </h4>
+                {n.body
+                  .split('\n')
+                  .filter((l) => l.trim())
+                  .map((line, i) => (
+                    <p key={i}>
+                      {n.numbered && !line.trim().startsWith('-') ? `${i + 1}. ` : ''}
+                      {line}
+                    </p>
+                  ))}
+              </div>
+            ))}
         </section>
 
         {/* Serve Next & Cleaning (with {{vars}} resolved from this bulletin's snapshot!) */}
@@ -335,7 +337,7 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
                     <span className="pv-serve-role" style={{ background: accent }}>
                       {item.a}
                     </span>
-                    <strong>{item.b}</strong>
+                    <strong style={{ whiteSpace: 'pre-line' }}>{item.b}</strong>
                   </div>
                 ))}
               </div>
@@ -344,8 +346,8 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
               <table className="pv-table">
                 <thead>
                   <tr>
-                    <th style={{ background: accent }}>청소 구역</th>
-                    <th style={{ background: accent }}>담당</th>
+                    <th style={{ background: accent }}>구분</th>
+                    <th style={{ background: accent2 }}>담당</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -387,9 +389,17 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
               <tbody>
                 {data.worshipTimes.map((wt) => (
                   <tr key={wt.id}>
-                    <th>{wt.name}</th>
-                    <td style={{ color: accent }}>{wt.time}</td>
-                    <td>{wt.place}</td>
+                    <th style={{ whiteSpace: 'pre-line' }}>{wt.name}</th>
+                    {wt.time.trim() && !wt.place.trim() ? (
+                      <td colSpan={2} style={{ textAlign: 'right' }}>
+                        {wt.time}
+                      </td>
+                    ) : (
+                      <>
+                        <td style={{ color: accent }}>{wt.time}</td>
+                        <td>{wt.place}</td>
+                      </>
+                    )}
                   </tr>
                 ))}
               </tbody>

@@ -2188,8 +2188,8 @@ button:disabled {
 }
 .db-badge {
   display: inline-block;
-  padding: 0.22em 0.95em;
-  border-radius: 99px;
+  padding: 0.28em 1.1em 0.28em 0.9em;
+  border-radius: 0 99px 99px 0;
   background: var(--db-accent);
   color: #fff;
   font-weight: 700;
@@ -2197,7 +2197,9 @@ button:disabled {
   line-height: 1.4;
 }
 .db-badge.alt {
-  background: var(--db-accent2);
+  padding: 0.28em 0.9em 0.28em 1.1em;
+  border-radius: 99px 0 0 99px;
+  background: var(--db-accent);
 }
 
 .db-times {
@@ -2213,7 +2215,8 @@ button:disabled {
 }
 .db-times th {
   font-weight: 600;
-  white-space: nowrap;
+  white-space: pre-line;
+  line-height: 1.3;
 }
 .db-times td.t {
   text-align: center;
@@ -2224,6 +2227,13 @@ button:disabled {
 .db-times td.p {
   text-align: right;
   opacity: 0.85;
+}
+.db-times td.span {
+  width: auto;
+  text-align: right;
+  color: inherit;
+  font-weight: 500;
+  opacity: 0.9;
 }
 
 .db-serve {
@@ -2240,6 +2250,10 @@ button:disabled {
   align-items: center;
   gap: 0.35em;
   text-align: center;
+}
+.db-serve-card strong {
+  white-space: pre-line;
+  line-height: 1.32;
 }
 .db-pill-sm {
   display: inline-block;
@@ -2267,8 +2281,14 @@ button:disabled {
   font-weight: 600;
   font-size: 0.92em;
 }
-.db-clean th:first-child { border-radius: 99px 0 0 99px; }
-.db-clean th:last-child { border-radius: 0 99px 99px 0; }
+.db-clean th:first-child {
+  background: var(--db-accent2);
+  border-radius: 99px 0 0 99px;
+}
+.db-clean th:last-child {
+  background: var(--db-accent);
+  border-radius: 0 99px 99px 0;
+}
 .db-clean td {
   background: var(--db-soft);
   text-align: center;
@@ -2280,10 +2300,10 @@ button:disabled {
 .db-news {
   display: flex;
   flex-direction: column;
-  gap: 0.95em;
+  gap: 0.85em;
 }
 .db-news-sec h4 {
-  margin: 0 0 0.35em;
+  margin: 0 0 0.32em;
   font-size: 1.08em;
   display: flex;
   align-items: center;
@@ -2310,7 +2330,7 @@ button:disabled {
   padding-left: 2.8em;
 }
 .db-nlist li {
-  margin-bottom: 0.25em;
+  margin-bottom: 0.22em;
 }
 .db-subline {
   display: block;
@@ -2327,9 +2347,9 @@ button:disabled {
 }
 .db-accounts th,
 .db-accounts td {
-  padding: 0.3em 0.55em;
+  padding: 0.24em 0.45em;
   text-align: left;
-  font-size: 0.94em;
+  font-size: 0.9em;
   border-bottom: 0.2mm solid rgba(0, 0, 0, 0.05);
 }
 .db-accounts th {
@@ -2343,8 +2363,24 @@ button:disabled {
 }
 .db-accounts td.holder {
   text-align: right;
-  opacity: 0.8;
+  opacity: 0.82;
   white-space: nowrap;
+}
+.db-accounts-inline {
+  background: transparent;
+  border-radius: 0;
+  margin-left: 1.1em;
+  width: calc(100% - 1.1em);
+}
+.db-accounts-inline th,
+.db-accounts-inline td {
+  padding: 0.14em 0.22em;
+  font-size: 0.88em;
+  border-bottom: 0;
+}
+.db-accounts-inline th {
+  color: inherit;
+  font-weight: 600;
 }
 
 .db-services {
@@ -2400,7 +2436,11 @@ button:disabled {
   opacity: 0.75;
 }
 
-.db-sermon-inline,
+.db-sermon-inline {
+  padding: 0.85em 0.4em;
+  margin: 0.35em 0;
+  text-align: center;
+}
 .db-sermon-box {
   background: var(--db-soft);
   border-left: 0.9mm solid var(--db-accent);
@@ -2416,8 +2456,8 @@ button:disabled {
   font-weight: 700;
 }
 .db-stitle {
-  margin: 0.15em 0;
-  font-size: 1.45em;
+  margin: 0.18em 0;
+  font-size: 1.55em;
   font-weight: 800;
   line-height: 1.25;
 }
@@ -2430,7 +2470,7 @@ button:disabled {
 .db-vision {
   display: flex;
   flex-direction: column;
-  gap: 1em;
+  gap: 0.95em;
 }
 .db-vbox {
   border: 0.3mm dashed var(--db-accent);
@@ -2439,10 +2479,12 @@ button:disabled {
   background: rgba(255, 255, 255, 0.45);
 }
 .db-vhead {
-  margin: 0 0 0.35em;
-  font-size: 1.35em;
-  font-weight: 800;
-  color: var(--db-accent);
+  margin: 0 0 0.25em;
+  font-family: 'Nanum Pen Script', 'Gaegu', cursive;
+  font-size: 1.65em;
+  font-weight: 700;
+  color: var(--db-ink, inherit);
+  line-height: 1.15;
 }
 .db-vintro {
   margin: 0;
@@ -2454,7 +2496,7 @@ button:disabled {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.6em;
+  gap: 0.58em;
 }
 .db-goals li {
   display: flex;
@@ -2463,7 +2505,14 @@ button:disabled {
   background: var(--db-soft);
   border-radius: 99px 0.85em 0.85em 99px;
   padding: 0.45em 0.8em 0.45em 0.38em;
-  line-height: 1.45;
+  line-height: 1.48;
+}
+.db-hand-em {
+  font-family: 'Nanum Pen Script', 'Gaegu', cursive;
+  font-size: 1.38em;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: -0.04em;
 }
 .db-gnum {
   width: 1.85em;
@@ -2487,9 +2536,9 @@ button:disabled {
   color: var(--db-accent);
 }
 .db-essay p {
-  margin: 0 0 0.65em;
+  margin: 0 0 0.55em;
   text-align: justify;
-  text-indent: 0.6em;
+  text-indent: 0;
 }
 
 .db-church {

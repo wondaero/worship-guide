@@ -124,11 +124,15 @@ export function buildVarMap(data: BulletinData, bulletinVars?: Record<string, st
   return base;
 }
 
+/** 데이터 블록 삽입용 예약 토큰 (로테이션 미등록 경고 대상에서 제외) */
+const RESERVED_BLOCK_TOKENS = new Set(['통장안내', '헌금계좌']);
+
 /** 문자열 내 {{변수명}}을 치환 (양쪽 공백 무시, 매칭 안 되면 원문 유지해 경고 감지 가능) */
 export function resolveVars(text: string | undefined, varMap: Record<string, string>): string {
   if (!text || !text.includes('{{')) return text ?? '';
   return text.replace(VAR_RE, (full, rawKey: string) => {
     const key = rawKey.trim();
+    if (RESERVED_BLOCK_TOKENS.has(key)) return full;
     if (Object.prototype.hasOwnProperty.call(varMap, key)) {
       return varMap[key];
     }
@@ -144,6 +148,7 @@ export function findUnresolvedVars(text: string | undefined, varMap: Record<stri
   const re = new RegExp(VAR_RE.source, 'g');
   while ((m = re.exec(text)) !== null) {
     const key = m[1].trim();
+    if (RESERVED_BLOCK_TOKENS.has(key)) continue;
     if (!Object.prototype.hasOwnProperty.call(varMap, key)) {
       missing.add(key);
     }
