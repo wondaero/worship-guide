@@ -412,6 +412,32 @@ export function createDesignSnapshot(doc: StudioDoc, labelDate?: string): Design
   };
 }
 
+/**
+ * 활성 디자인을 덮어쓰거나 다른 디자인으로 교체하기 직전에,
+ * 아직 스냅샷이 묶이지 않은(`designId === 'active'`) 기존 발행 완료 주보들에
+ * 현재 디자인의 불변 스냅샷을 자동으로 연결해 과거 발행 주보가 변질되지 않게 보호한다.
+ */
+export function lockPublishedBulletinsDesign(doc: StudioDoc): StudioDoc {
+  const needsLock = doc.bulletins.some((b) => b.status === 'published' && (!b.designId || b.designId === 'active'));
+  if (!needsLock) return doc;
+
+  const latestPublished = sortBulletinsDesc(doc.bulletins).find(
+    (b) => b.status === 'published' && (!b.designId || b.designId === 'active'),
+  );
+  const snap = createDesignSnapshot(doc, latestPublished?.date);
+  const designSnapshots = doc.designSnapshots?.[snap.id]
+    ? doc.designSnapshots
+    : { ...(doc.designSnapshots ?? {}), [snap.id]: snap };
+  const bulletins = doc.bulletins.map((b) =>
+    b.status === 'published' && (!b.designId || b.designId === 'active') ? { ...b, designId: snap.id } : b,
+  );
+  return {
+    ...doc,
+    designSnapshots,
+    bulletins,
+  };
+}
+
 export function composeBulletinData(church: ChurchInfoData, b: WeeklyBulletin): BulletinData {
   return {
     ...church,
@@ -501,8 +527,12 @@ export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
   if (parsed.version !== 1 || !Array.isArray(parsed.pages)) return null;
 
   backfillBindings(parsed.pages);
-  const customTemplates = Array.isArray(parsed.customTemplates) ? parsed.customTemplates : [];
-  for (const ct of customTemplates) backfillBindings(ct.pages);
+  const customTemplates = Array.isArray(parsed.customTemplates)
+    ? parsed.customTemplates.map((ct) => {
+        backfillBindings(ct.pages);
+        return { ...ct, updatedAt: ct.updatedAt ?? ct.createdAt };
+      })
+    : [];
   const rawSnapshots =
     parsed.designSnapshots && typeof parsed.designSnapshots === 'object' && !Array.isArray(parsed.designSnapshots)
       ? parsed.designSnapshots
@@ -575,17 +605,38 @@ export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
 
   const active = bulletins.find((b) => b.id === activeBulletinId) ?? bulletins[0];
   const data = composeBulletinData(church, active);
+  const palette = parsed.palette || ['#6f7548', '#a87d6f', '#f0ebe0', '#2b2a28', '#fbfaf6', '#ffffff'];
+
+  // Guarantee the currently active design is registered in `customTemplates` (최근 내 디자인)
+  let resolvedTemplateId = parsed.templateId || 'olive-classic';
+  const hasActiveInLibrary = customTemplates.some((ct) => ct.id === resolvedTemplateId);
+  if (!hasActiveInLibrary) {
+    const yearPrefix = active.date?.slice(0, 4) || String(new Date().getFullYear());
+    const migratedId = 'custom-active-migrated';
+    const ts = parsed.updatedAt || Date.now();
+    customTemplates.unshift({
+      id: migratedId,
+      name: `${yearPrefix} 사용 중인 주보 디자인`,
+      season: '일반주일',
+      palette: [...palette],
+      pages: structuredClone(parsed.pages),
+      baseTemplateId: resolvedTemplateId,
+      createdAt: ts,
+      updatedAt: ts,
+    });
+    resolvedTemplateId = migratedId;
+  }
 
   return {
     version: 1,
     title: parsed.title || `${active.date} 주일예배 주보`,
-    templateId: parsed.templateId || 'olive-classic',
+    templateId: resolvedTemplateId,
     format: parsed.format || 'trifold-a4',
     foldWidths: parsed.foldWidths || [97, 100, 100],
     safeMargin: parsed.safeMargin ?? 5,
     backOffsetX: parsed.backOffsetX ?? 0,
     backOffsetY: parsed.backOffsetY ?? 0,
-    palette: parsed.palette || ['#6f7548', '#a87d6f', '#f0ebe0', '#2b2a28', '#fbfaf6', '#ffffff'],
+    palette,
     pages: parsed.pages,
     church,
     rotations,

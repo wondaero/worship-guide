@@ -804,6 +804,28 @@ export function swapSeasonPalette(doc: StudioDoc, targetTemplateId: string): Stu
   };
 }
 
+/** 빈 도화지(A4 3단 2면) 생성 — 새로 디자인을 시작할 때 사용 */
+export function createBlankPages(): { pages: StudioPage[]; palette: string[] } {
+  const palette = ['#6f7548', '#a87d6f', '#f0ebe0', '#2b2a28', '#fbfaf6', '#ffffff'];
+  const pages: StudioPage[] = [
+    {
+      id: 'page-front',
+      name: '바깥면',
+      subtitle: '접는면 · 뒷표지 · 앞표지',
+      bg: '#ffffff',
+      elements: [],
+    },
+    {
+      id: 'page-inside',
+      name: '안쪽면',
+      subtitle: '교회비전 · 예배순서 · 말씀',
+      bg: '#ffffff',
+      elements: [],
+    },
+  ];
+  return { pages, palette };
+}
+
 export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
   const baseData = defaultBulletinData();
   const rotations = createDefaultRotations();
@@ -814,6 +836,18 @@ export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
   const now = Date.now();
   const firstId = 'b-1';
   const church = extractChurchInfo(data);
+  const firstDesignId = 'custom-default-1';
+  const yearPrefix = data.date.slice(0, 4) || String(new Date().getFullYear());
+  const initialCustomTemplate = {
+    id: firstDesignId,
+    name: `${yearPrefix} ${tpl.name}`,
+    season: '일반주일',
+    palette: [...palette],
+    pages: structuredClone(pages),
+    baseTemplateId: tpl.id,
+    createdAt: now,
+    updatedAt: now,
+  };
   const firstBulletin = extractWeeklyBulletin(data, firstId, now, {
     slug: formatSlugFromDate(data.date),
     status: 'published',
@@ -823,7 +857,7 @@ export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
   return {
     version: 1,
     title: `${data.date} 주일예배 주보`,
-    templateId: tpl.id,
+    templateId: firstDesignId,
     format: 'trifold-a4',
     foldWidths: [97, 100, 100],
     safeMargin: 5,
@@ -837,7 +871,7 @@ export function createInitialDoc(templateId = 'olive-classic'): StudioDoc {
     activeBulletinId: firstId,
     data,
     uploads: [],
-    customTemplates: [],
+    customTemplates: [initialCustomTemplate],
     updatedAt: now,
   };
 }

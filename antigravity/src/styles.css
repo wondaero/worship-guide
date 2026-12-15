@@ -4978,9 +4978,313 @@ button:disabled {
   font-weight: 600;
 }
 
+/* ========== Design Hub Page (/admin/design) & Design Editor Bar ========== */
+.dh-page {
+  flex: 1;
+  overflow-y: auto;
+  background: var(--ui-bg);
+  padding: 24px 20px 44px;
+}
+.dh-container {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.dh-head h2 {
+  margin: 0 0 6px;
+  font-size: 20px;
+  color: var(--ui-ink);
+}
+.dh-head p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ui-muted);
+}
+
+.dh-start-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.dh-start-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  border: 1.5px dashed #cbd5e1;
+  background: #fff;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
+}
+.dh-start-card:hover {
+  border-color: var(--ui-accent);
+  box-shadow: 0 8px 24px rgba(79, 70, 229, 0.1);
+  transform: translateY(-1px);
+}
+.dh-start-card.blank .dh-start-icon {
+  background: #eef2ff;
+  color: var(--ui-accent);
+  font-size: 26px;
+  font-weight: 700;
+}
+.dh-start-card.tpl .dh-start-icon {
+  background: #f0fdf4;
+  color: #15803d;
+}
+.dh-start-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.dh-start-text strong {
+  display: block;
+  font-size: 15px;
+  color: var(--ui-ink);
+  margin-bottom: 3px;
+}
+.dh-start-text span {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ui-muted);
+  line-height: 1.45;
+}
+
+.dh-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.dh-sec-head h3 {
+  margin: 0 0 3px;
+  font-size: 16px;
+  color: var(--ui-ink);
+}
+.dh-sec-head p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ui-muted);
+}
+
+.dh-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+.dh-card {
+  background: #fff;
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.dh-card:hover {
+  border-color: #cbd5e1;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.07);
+}
+.dh-card.active {
+  border-color: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.16);
+}
+.dh-card-preview {
+  position: relative;
+  aspect-ratio: 297 / 170;
+  background: #f8fafc;
+  border-bottom: 1px solid var(--ui-border);
+  cursor: pointer;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+}
+.dh-thumb {
+  width: 100%;
+  height: 100%;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+}
+.dh-thumb svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.dh-active-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #166534;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
+}
+.dh-readonly-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.72);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.dh-card-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+.dh-card-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dh-card-title-row strong {
+  font-size: 14px;
+  color: var(--ui-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dh-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+.dh-card-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ui-muted);
+  line-height: 1.45;
+}
+.dh-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+.btn-sm.danger-ghost {
+  color: #b91c1c;
+  border-color: #fecaca;
+  background: #fff;
+}
+.btn-sm.danger-ghost:hover:not(:disabled) {
+  background: #fef2f2;
+}
+.btn-sm.danger-ghost:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Design Editor Sub-bar (Back + Source Badge + Overwrite / Save-As / Auto-Save) */
+.design-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 14px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--ui-border);
+  flex: none;
+  z-index: 15;
+}
+.deb-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.deb-source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+}
+.deb-source-badge.existing {
+  background: #eef2ff;
+  color: #4338ca;
+}
+.deb-source-badge.blank {
+  background: #ecfeff;
+  color: #0e7490;
+}
+.deb-source-badge.template {
+  background: #f0fdf4;
+  color: #166534;
+}
+.deb-title {
+  font-size: 13.5px;
+  color: var(--ui-ink);
+  max-width: 240px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.deb-status {
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+.deb-status.dirty {
+  color: #b45309;
+  font-weight: 700;
+}
+.deb-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.deb-auto-toggle {
+  height: 29px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border);
+  background: #f8fafc;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.deb-auto-toggle.on {
+  background: #ecfdf5;
+  border-color: #86efac;
+  color: #166534;
+}
+
 @media (max-width: 900px) {
-  .data-page {
+  .data-page,
+  .dh-page {
     padding: 14px 12px 28px;
+  }
+  .dh-start-grid {
+    grid-template-columns: 1fr;
+  }
+  .design-editor-bar {
+    padding: 8px 10px;
   }
   .rot-create-grid {
     grid-template-columns: 1fr;

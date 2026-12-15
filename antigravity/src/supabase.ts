@@ -420,23 +420,48 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<Ad
       };
     }
 
+    const resolvedPages =
+      Array.isArray(d?.pages) && d.pages.length > 0 ? (d.pages as StudioDoc['pages']) : fallbackDoc.pages;
+    const resolvedPalette = Array.isArray(d?.palette) ? (d.palette as string[]) : fallbackDoc.palette;
+    const loadedCustomTemplates = Array.isArray(d?.custom_templates)
+      ? ([...(d.custom_templates as NonNullable<StudioDoc['customTemplates']>)].map((ct) => ({
+          ...ct,
+          updatedAt: ct.updatedAt ?? ct.createdAt,
+        })))
+      : [...(fallbackDoc.customTemplates ?? [])];
+    let resolvedTemplateId = d?.template_id ? String(d.template_id) : fallbackDoc.templateId;
+    if (!loadedCustomTemplates.some((ct) => ct.id === resolvedTemplateId)) {
+      const yearPrefix = active.date?.slice(0, 4) || String(new Date().getFullYear());
+      const migratedId = 'custom-active-migrated';
+      const ts = serverUpdatedAt || Date.now();
+      loadedCustomTemplates.unshift({
+        id: migratedId,
+        name: `${yearPrefix} 사용 중인 주보 디자인`,
+        season: '일반주일',
+        palette: [...resolvedPalette],
+        pages: structuredClone(resolvedPages),
+        baseTemplateId: resolvedTemplateId,
+        createdAt: ts,
+        updatedAt: ts,
+      });
+      resolvedTemplateId = migratedId;
+    }
+
     return {
       status: 'ok',
       serverUpdatedAt,
       doc: {
         ...fallbackDoc,
-        templateId: d?.template_id ? String(d.template_id) : fallbackDoc.templateId,
+        templateId: resolvedTemplateId,
         format: d?.layout_type === 'bifold-a4' ? 'bifold-a4' : fallbackDoc.format,
         foldWidths: Array.isArray(d?.fold_widths) ? (d.fold_widths as [number, number, number]) : fallbackDoc.foldWidths,
         safeMargin: typeof d?.safe_margin_mm === 'number' ? d.safe_margin_mm : fallbackDoc.safeMargin,
         backOffsetX: typeof d?.back_offset_x === 'number' ? d.back_offset_x : fallbackDoc.backOffsetX,
         backOffsetY: typeof d?.back_offset_y === 'number' ? d.back_offset_y : fallbackDoc.backOffsetY,
-        palette: Array.isArray(d?.palette) ? (d.palette as string[]) : fallbackDoc.palette,
-        pages: Array.isArray(d?.pages) && d.pages.length > 0 ? (d.pages as StudioDoc['pages']) : fallbackDoc.pages,
+        palette: resolvedPalette,
+        pages: resolvedPages,
         designSnapshots,
-        customTemplates: Array.isArray(d?.custom_templates)
-          ? (d.custom_templates as StudioDoc['customTemplates'])
-          : fallbackDoc.customTemplates,
+        customTemplates: loadedCustomTemplates,
         church,
         rotations,
         bulletins,

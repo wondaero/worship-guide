@@ -17,6 +17,7 @@ import {
   getStoredDocJsonBytes,
   loadDoc,
   loadDocAsync,
+  lockPublishedBulletinsDesign,
   normalizeStudioDoc,
   r1,
   scheduleSaveDoc,
@@ -34,7 +35,7 @@ import {
   subscribeAuth,
   syncAdminDocToCloud,
 } from './supabase';
-import { createInitialDoc, swapSeasonPalette, TEMPLATES } from './templates';
+import { createBlankPages, createInitialDoc, swapSeasonPalette, TEMPLATES } from './templates';
 import type {
   BulletinData,
   BulletinStatus,
@@ -55,11 +56,36 @@ import { StudioCanvas } from './components/StudioCanvas';
 import { WeeklyQuickEditor, type WeeklyTab } from './components/WeeklyQuickEditor';
 import { AdminLoginPage } from './pages/AdminLoginPage';
 import { DataManagementPage } from './pages/DataManagementPage';
+import { DesignHubPage } from './pages/DesignHubPage';
 import { PrintPage } from './pages/PrintPage';
 import { PublicViewerPage } from './pages/PublicViewerPage';
 
 type StudioMode = 'design' | 'weekly';
 type MobilePane = 'panel' | 'canvas' | 'inspector';
+
+const DESIGN_AUTOSAVE_KEY = 'antigravity.designAutoSave';
+const DESIGN_SEASONS = ['일반주일', '봄·부활절', '여름·수련회', '가을·추수감사', '겨울·성탄절', '신년·송구영신', '특별집회'] as const;
+
+interface DesignDraft {
+  sourceKind: 'existing' | 'blank' | 'template';
+  editingDesignId?: string;
+  name: string;
+  season: string;
+  baseTemplateId?: string;
+  baseTemplateName?: string;
+  templateId: string;
+  palette: string[];
+  pages: StudioPage[];
+  dirty: boolean;
+}
+
+interface SaveDesignModalState {
+  mode: 'save-as' | 'save-new';
+  name: string;
+  season: string;
+  applyToActive: boolean;
+  afterLeave?: () => void;
+}
 
 type PendingTemplateConfirm =
   | { kind: 'builtin'; id: string; name: string }
@@ -153,7 +179,18 @@ export default function App() {
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [weeklyTab, setWeeklyTab] = useState<WeeklyTab>('basic');
   const [pageIdx, setPageIdx] = useState(0);
-  const [leftTab, setLeftTab] = useState<LeftTab>('templates');
+  const [leftTab, setLeftTab] = useState<LeftTab>('elements');
+  const [designView, setDesignView] = useState<'hub' | 'editor'>('hub');
+  const [designDraft, setDesignDraft] = useState<DesignDraft | null>(null);
+  const [designAutoSave, setDesignAutoSave] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(DESIGN_AUTOSAVE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [saveDesignModal, setSaveDesignModal] = useState<SaveDesignModalState | null>(null);
+  const [pendingLeaveAction, setPendingLeaveAction] = useState<(() => void) | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showFolds, setShowFolds] = useState(true);
   const [showSafe, setShowSafe] = useState(true);
@@ -173,11 +210,17 @@ export default function App() {
   const [saveErr, setSaveErr] = useState('');
   const [toast, setToast] = useState<ToastState | null>(null);
 
-  const mode: StudioMode = route.page === 'design' ? 'design' : 'weekly';
+  const isDesignEditor = route.page === 'design' && designView === 'editor' && designDraft !== null;
+  const isDesignHub = route.page === 'design' && !isDesignEditor;
+  const mode: StudioMode = isDesignEditor ? 'design' : 'weekly';
 
   const pastRef = useRef<StudioDoc[]>([]);
   const futureRef = useRef<StudioDoc[]>([]);
   const lastCoalesceRef = useRef({ key: '', time: 0 });
+  const draftPastRef = useRef<DesignDraft[]>([]);
+  const draftFutureRef = useRef<DesignDraft[]>([]);
+  const draftCoalesceRef = useRef({ key: '', time: 0 });
+  const designAutoSaveTimerRef = useRef<number | null>(null);
   const cloudSyncTimerRef = useRef<number | null>(null);
   const cloudBaselineMsRef = useRef<number>(0);
   const cloudConflictRef = useRef(false);
@@ -186,6 +229,10 @@ export default function App() {
   const clipboardRef = useRef<StudioEl[]>([]);
   const docRef = useRef(doc);
   docRef.current = doc;
+  const designDraftRef = useRef(designDraft);
+  designDraftRef.current = designDraft;
+  const isDesignEditorRef = useRef(isDesignEditor);
+  isDesignEditorRef.current = isDesignEditor;
   const pageIdxRef = useRef(pageIdx);
   pageIdxRef.current = pageIdx;
   const selectedIdsRef = useRef(selectedIds);
@@ -196,7 +243,20 @@ export default function App() {
   adminSessionRef.current = adminSession;
   const importInputRef = useRef<HTMLInputElement>(null);
 
-  const page = doc.pages[pageIdx] ?? doc.pages[0];
+  const canvasDoc = useMemo<StudioDoc>(
+    () =>
+      isDesignEditor && designDraft
+        ? {
+            ...doc,
+            pages: designDraft.pages,
+            palette: designDraft.palette,
+            templateId: designDraft.templateId,
+          }
+        : doc,
+    [doc, isDesignEditor, designDraft],
+  );
+
+  const page = canvasDoc.pages[pageIdx] ?? canvasDoc.pages[0];
   const sortedBulletins = useMemo(() => sortBulletinsDesc(doc.bulletins), [doc.bulletins]);
   const activeBulletin = useMemo(
     () => doc.bulletins.find((b) => b.id === doc.activeBulletinId) ?? sortedBulletins[0],
@@ -484,7 +544,46 @@ export default function App() {
     setDoc(next);
   }, []);
 
+  const getActivePages = useCallback(
+    () => (isDesignEditorRef.current && designDraftRef.current ? designDraftRef.current.pages : docRef.current.pages),
+    [],
+  );
+
+  const commitDraft = useCallback((next: DesignDraft, coalesceKey = '') => {
+    const prev = designDraftRef.current;
+    const now = Date.now();
+    const shouldCoalesce =
+      coalesceKey !== '' &&
+      draftCoalesceRef.current.key === coalesceKey &&
+      now - draftCoalesceRef.current.time < 900;
+
+    if (prev && !shouldCoalesce) {
+      draftPastRef.current.push(prev);
+      if (draftPastRef.current.length > 80) draftPastRef.current.shift();
+      draftFutureRef.current = [];
+    }
+    draftCoalesceRef.current = { key: coalesceKey, time: now };
+    const marked: DesignDraft = { ...next, dirty: true };
+    designDraftRef.current = marked;
+    setDesignDraft(marked);
+  }, []);
+
+  const previewDraft = useCallback((next: DesignDraft) => {
+    designDraftRef.current = next;
+    setDesignDraft(next);
+  }, []);
+
   const undo = useCallback(() => {
+    if (isDesignEditorRef.current && designDraftRef.current) {
+      const prev = draftPastRef.current.pop();
+      if (!prev) return;
+      draftFutureRef.current.push(designDraftRef.current);
+      const nextDraft: DesignDraft = { ...prev, dirty: true };
+      designDraftRef.current = nextDraft;
+      setDesignDraft(nextDraft);
+      setSelectedIds([]);
+      return;
+    }
     const prev = pastRef.current.pop();
     if (!prev) return;
     futureRef.current.push(docRef.current);
@@ -497,6 +596,16 @@ export default function App() {
   }, [scheduleCloudSync]);
 
   const redo = useCallback(() => {
+    if (isDesignEditorRef.current && designDraftRef.current) {
+      const next = draftFutureRef.current.pop();
+      if (!next) return;
+      draftPastRef.current.push(designDraftRef.current);
+      const nextDraft: DesignDraft = { ...next, dirty: true };
+      designDraftRef.current = nextDraft;
+      setDesignDraft(nextDraft);
+      setSelectedIds([]);
+      return;
+    }
     const next = futureRef.current.pop();
     if (!next) return;
     pastRef.current.push(docRef.current);
@@ -510,26 +619,42 @@ export default function App() {
 
   const updateCurrentPageElements = useCallback(
     (nextEls: StudioEl[], commit: boolean, coalesceKey = '') => {
-      const cur = docRef.current;
       const pIdx = pageIdxRef.current;
+      if (isDesignEditorRef.current && designDraftRef.current) {
+        const curDraft = designDraftRef.current;
+        const pages = curDraft.pages.map((p, idx) => (idx === pIdx ? { ...p, elements: nextEls } : p));
+        const nextDraft: DesignDraft = { ...curDraft, pages };
+        if (commit) commitDraft(nextDraft, coalesceKey);
+        else previewDraft(nextDraft);
+        return;
+      }
+      const cur = docRef.current;
       const pages = cur.pages.map((p, idx) => (idx === pIdx ? { ...p, elements: nextEls } : p));
       const next = { ...cur, pages };
       if (commit) commitDoc(next, coalesceKey);
       else previewDoc(next);
     },
-    [commitDoc, previewDoc],
+    [commitDoc, previewDoc, commitDraft, previewDraft],
   );
 
   /** Two-way inline text commit: bound fields update doc.church + doc.data cleanly */
   const handleCommitTextElement = useCallback(
     (id: string, text: string) => {
-      const cur = docRef.current;
       const pIdx = pageIdxRef.current;
-      const target = cur.pages[pIdx]?.elements.find((e) => e.id === id);
+      const curPages = getActivePages();
+      const target = curPages[pIdx]?.elements.find((e) => e.id === id);
       if (!target) return;
-      const pages = cur.pages.map((p, idx) =>
-        idx === pIdx ? { ...p, elements: p.elements.map((e) => (e.id === id ? { ...e, text } : e)) } : p,
-      );
+      const nextEls = curPages[pIdx].elements.map((e) => (e.id === id ? { ...e, text } : e));
+      if (isDesignEditorRef.current && designDraftRef.current) {
+        updateCurrentPageElements(nextEls, true, `inline-text:${id}`);
+        if (target.dataField) {
+          const cur = docRef.current;
+          commitDoc(syncDocData(cur, { ...cur.data, [target.dataField]: text }), `inline-text:${id}`);
+        }
+        return;
+      }
+      const cur = docRef.current;
+      const pages = cur.pages.map((p, idx) => (idx === pIdx ? { ...p, elements: nextEls } : p));
       if (target.dataField) {
         const synced = syncDocData({ ...cur, pages }, { ...cur.data, [target.dataField]: text });
         commitDoc(synced, `inline-text:${id}`);
@@ -537,17 +662,23 @@ export default function App() {
         commitDoc({ ...cur, pages }, `inline-text:${id}`);
       }
     },
-    [commitDoc],
+    [commitDoc, getActivePages, updateCurrentPageElements],
   );
 
   const patchPage = useCallback(
     (patch: Partial<StudioPage>) => {
-      const cur = docRef.current;
       const pIdx = pageIdxRef.current;
+      if (isDesignEditorRef.current && designDraftRef.current) {
+        const curDraft = designDraftRef.current;
+        const pages = curDraft.pages.map((p, idx) => (idx === pIdx ? { ...p, ...patch } : p));
+        commitDraft({ ...curDraft, pages }, 'page');
+        return;
+      }
+      const cur = docRef.current;
       const pages = cur.pages.map((p, idx) => (idx === pIdx ? { ...p, ...patch } : p));
       commitDoc({ ...cur, pages }, 'page');
     },
-    [commitDoc],
+    [commitDoc, commitDraft],
   );
 
   const patchDoc = useCallback(
@@ -562,11 +693,17 @@ export default function App() {
       const ids = selectedIdsRef.current;
       if (ids.length !== 1) return;
       const id = ids[0];
-      const cur = docRef.current;
-      const curPage = cur.pages[pageIdxRef.current];
+      const curPage = getActivePages()[pageIdxRef.current];
       const target = curPage.elements.find((e) => e.id === id);
       const nextEls = curPage.elements.map((e) => (e.id === id ? { ...e, ...patch } : e));
       if (target?.dataField && patch.text !== undefined) {
+        if (isDesignEditorRef.current && designDraftRef.current) {
+          updateCurrentPageElements(nextEls, true, coalesceKey ? `${id}:${coalesceKey}` : '');
+          const cur = docRef.current;
+          commitDoc(syncDocData(cur, { ...cur.data, [target.dataField]: patch.text }), coalesceKey ? `${id}:${coalesceKey}` : '');
+          return;
+        }
+        const cur = docRef.current;
         const pages = cur.pages.map((p, idx) => (idx === pageIdxRef.current ? { ...p, elements: nextEls } : p));
         const synced = syncDocData({ ...cur, pages }, { ...cur.data, [target.dataField]: patch.text });
         commitDoc(synced, coalesceKey ? `${id}:${coalesceKey}` : '');
@@ -574,21 +711,21 @@ export default function App() {
       }
       updateCurrentPageElements(nextEls, true, coalesceKey ? `${id}:${coalesceKey}` : '');
     },
-    [commitDoc, updateCurrentPageElements],
+    [commitDoc, getActivePages, updateCurrentPageElements],
   );
 
   const patchElementById = useCallback(
     (id: string, patch: Partial<StudioEl>) => {
-      const curPage = docRef.current.pages[pageIdxRef.current];
+      const curPage = getActivePages()[pageIdxRef.current];
       const nextEls = curPage.elements.map((e) => (e.id === id ? { ...e, ...patch } : e));
       updateCurrentPageElements(nextEls, true);
     },
-    [updateCurrentPageElements],
+    [getActivePages, updateCurrentPageElements],
   );
 
   const addElement = useCallback(
     (el: StudioEl) => {
-      const curPage = docRef.current.pages[pageIdxRef.current];
+      const curPage = getActivePages()[pageIdxRef.current];
       const offset = (curPage.elements.length % 6) * 3;
       const placed: StudioEl = {
         ...el,
@@ -599,7 +736,7 @@ export default function App() {
       setSelectedIds([placed.id]);
       setMobilePane('canvas');
     },
-    [updateCurrentPageElements],
+    [getActivePages, updateCurrentPageElements],
   );
 
   const selectedEls = useMemo(
@@ -609,7 +746,7 @@ export default function App() {
 
   const duplicateSelected = useCallback(
     (source?: StudioEl[]) => {
-      const curPage = docRef.current.pages[pageIdxRef.current];
+      const curPage = getActivePages()[pageIdxRef.current];
       const ids = selectedIdsRef.current;
       const list = source ?? curPage.elements.filter((e) => ids.includes(e.id));
       if (!list.length) return;
@@ -623,24 +760,24 @@ export default function App() {
       updateCurrentPageElements([...curPage.elements, ...copies], true);
       setSelectedIds(copies.map((c) => c.id));
     },
-    [updateCurrentPageElements],
+    [getActivePages, updateCurrentPageElements],
   );
 
   const deleteSelected = useCallback(() => {
     const ids = selectedIdsRef.current;
     if (!ids.length) return;
-    const curPage = docRef.current.pages[pageIdxRef.current];
+    const curPage = getActivePages()[pageIdxRef.current];
     const next = curPage.elements.filter((e) => !ids.includes(e.id));
     updateCurrentPageElements(next, true);
     setSelectedIds([]);
-  }, [updateCurrentPageElements]);
+  }, [getActivePages, updateCurrentPageElements]);
 
   const reorderSelected = useCallback(
     (dir: 'front' | 'forward' | 'backward' | 'back') => {
       const ids = selectedIdsRef.current;
       if (ids.length !== 1) return;
       const id = ids[0];
-      const curPage = docRef.current.pages[pageIdxRef.current];
+      const curPage = getActivePages()[pageIdxRef.current];
       const list = [...curPage.elements];
       const idx = list.findIndex((e) => e.id === id);
       if (idx < 0) return;
@@ -656,12 +793,12 @@ export default function App() {
       list.splice(target, 0, item);
       updateCurrentPageElements(list, true);
     },
-    [updateCurrentPageElements],
+    [getActivePages, updateCurrentPageElements],
   );
 
   const reorderLayerById = useCallback(
     (id: string, dir: 'up' | 'down') => {
-      const curPage = docRef.current.pages[pageIdxRef.current];
+      const curPage = getActivePages()[pageIdxRef.current];
       const list = [...curPage.elements];
       const idx = list.findIndex((e) => e.id === id);
       if (idx < 0) return;
@@ -671,11 +808,11 @@ export default function App() {
       list.splice(nextIdx, 0, item);
       updateCurrentPageElements(list, true);
     },
-    [updateCurrentPageElements],
+    [getActivePages, updateCurrentPageElements],
   );
 
   const groupSelected = useCallback(() => {
-    const curPage = docRef.current.pages[pageIdxRef.current];
+    const curPage = getActivePages()[pageIdxRef.current];
     const ids = selectedIdsRef.current;
     const items = curPage.elements.filter((e) => ids.includes(e.id) && !e.locked);
     if (items.length < 2) return;
@@ -699,10 +836,10 @@ export default function App() {
     const remaining = curPage.elements.filter((e) => !itemIds.includes(e.id));
     updateCurrentPageElements([...remaining, groupEl], true);
     setSelectedIds([groupEl.id]);
-  }, [updateCurrentPageElements]);
+  }, [getActivePages, updateCurrentPageElements]);
 
   const ungroupSelected = useCallback(() => {
-    const curPage = docRef.current.pages[pageIdxRef.current];
+    const curPage = getActivePages()[pageIdxRef.current];
     const ids = selectedIdsRef.current;
     if (ids.length !== 1) return;
     const grp = curPage.elements.find((e) => e.id === ids[0]);
@@ -717,11 +854,11 @@ export default function App() {
     next.splice(idx, 1, ...children);
     updateCurrentPageElements(next, true);
     setSelectedIds(children.map((c) => c.id));
-  }, [updateCurrentPageElements]);
+  }, [getActivePages, updateCurrentPageElements]);
 
   const alignSelected = useCallback(
     (how: 'l' | 'c' | 'r' | 't' | 'm' | 'b') => {
-      const curPage = docRef.current.pages[pageIdxRef.current];
+      const curPage = getActivePages()[pageIdxRef.current];
       const ids = selectedIdsRef.current;
       const items = curPage.elements.filter((e) => ids.includes(e.id) && !e.locked);
       if (!items.length) return;
@@ -749,12 +886,12 @@ export default function App() {
       });
       updateCurrentPageElements(next, true);
     },
-    [updateCurrentPageElements],
+    [getActivePages, updateCurrentPageElements],
   );
 
   const distributeSelected = useCallback(
     (axis: 'x' | 'y') => {
-      const curPage = docRef.current.pages[pageIdxRef.current];
+      const curPage = getActivePages()[pageIdxRef.current];
       const ids = selectedIdsRef.current;
       const items = curPage.elements.filter((e) => ids.includes(e.id) && !e.locked);
       if (items.length < 3) return;
@@ -776,11 +913,11 @@ export default function App() {
       );
       updateCurrentPageElements(next, true);
     },
-    [updateCurrentPageElements],
+    [getActivePages, updateCurrentPageElements],
   );
 
   const toggleLockSelected = useCallback(() => {
-    const curPage = docRef.current.pages[pageIdxRef.current];
+    const curPage = getActivePages()[pageIdxRef.current];
     const ids = selectedIdsRef.current;
     const items = curPage.elements.filter((e) => ids.includes(e.id));
     if (!items.length) return;
@@ -788,9 +925,286 @@ export default function App() {
     const idSet = new Set(ids);
     const next = curPage.elements.map((e) => (idSet.has(e.id) ? { ...e, locked: !allLocked } : e));
     updateCurrentPageElements(next, true);
-  }, [updateCurrentPageElements]);
+  }, [getActivePages, updateCurrentPageElements]);
 
-  /* ---------- Season Templates (With Confirmation Guard) ---------- */
+  /* ---------- Design Hub + Isolated Draft Editor + Overwrite / Save-As / Auto-Save ---------- */
+
+  const openDesignFromHub = useCallback((designId: string) => {
+    const target = (docRef.current.customTemplates ?? []).find((t) => t.id === designId);
+    if (!target) return;
+    draftPastRef.current = [];
+    draftFutureRef.current = [];
+    const draft: DesignDraft = {
+      sourceKind: 'existing',
+      editingDesignId: target.id,
+      name: target.name,
+      season: target.season,
+      baseTemplateId: target.baseTemplateId,
+      templateId: target.id,
+      palette: [...target.palette],
+      pages: structuredClone(target.pages),
+      dirty: false,
+    };
+    designDraftRef.current = draft;
+    setDesignDraft(draft);
+    setDesignView('editor');
+    setPageIdx(0);
+    setSelectedIds([]);
+    setFitMap({});
+    setLeftTab('elements');
+    setMobilePane('canvas');
+  }, []);
+
+  const startBlankDesign = useCallback(() => {
+    const { pages, palette } = createBlankPages();
+    draftPastRef.current = [];
+    draftFutureRef.current = [];
+    const year = docRef.current.data.date?.slice(0, 4) || String(new Date().getFullYear());
+    const draft: DesignDraft = {
+      sourceKind: 'blank',
+      name: `${year} 새 주보 디자인`,
+      season: '일반주일',
+      baseTemplateId: 'blank',
+      templateId: 'blank',
+      palette,
+      pages,
+      dirty: false,
+    };
+    designDraftRef.current = draft;
+    setDesignDraft(draft);
+    setDesignView('editor');
+    setPageIdx(0);
+    setSelectedIds([]);
+    setFitMap({});
+    setLeftTab('data');
+    setMobilePane('canvas');
+  }, []);
+
+  const startFromTemplate = useCallback((templateId: string) => {
+    const tpl = TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return;
+    const built = tpl.build(docRef.current.data);
+    draftPastRef.current = [];
+    draftFutureRef.current = [];
+    const year = docRef.current.data.date?.slice(0, 4) || String(new Date().getFullYear());
+    const draft: DesignDraft = {
+      sourceKind: 'template',
+      name: `${year} ${tpl.name}`,
+      season: DESIGN_SEASONS.includes(tpl.tag as (typeof DESIGN_SEASONS)[number]) ? tpl.tag : '일반주일',
+      baseTemplateId: tpl.id,
+      baseTemplateName: tpl.name,
+      templateId: tpl.id,
+      palette: built.palette,
+      pages: built.pages,
+      dirty: false,
+    };
+    designDraftRef.current = draft;
+    setDesignDraft(draft);
+    setDesignView('editor');
+    setPageIdx(0);
+    setSelectedIds([]);
+    setFitMap({});
+    setLeftTab('elements');
+    setMobilePane('canvas');
+  }, []);
+
+  const applyDesignFromHub = useCallback(
+    (designId: string) => {
+      const target = (docRef.current.customTemplates ?? []).find((t) => t.id === designId);
+      if (!target) return;
+      // Lock immutable snapshots on any previously published bulletins before switching active design
+      const locked = lockPublishedBulletinsDesign(docRef.current);
+      commitDoc({
+        ...locked,
+        templateId: target.id,
+        palette: [...target.palette],
+        pages: structuredClone(target.pages),
+      });
+      setSelectedIds([]);
+      setFitMap({});
+      notify(`"${target.name}" 디자인을 현재 주보에 적용했습니다. (이미 발행된 지난 주보는 기존 디자인 유지)`);
+    },
+    [commitDoc, notify],
+  );
+
+  const duplicateDesignFromHub = useCallback(
+    (designId: string) => {
+      const cur = docRef.current;
+      const target = (cur.customTemplates ?? []).find((t) => t.id === designId);
+      if (!target) return;
+      const now = Date.now();
+      const copy: SavedTemplate = {
+        ...structuredClone(target),
+        id: `custom-${uid()}`,
+        name: `${target.name} (복사)`,
+        createdAt: now,
+        updatedAt: now,
+      };
+      commitDoc({
+        ...cur,
+        customTemplates: [copy, ...(cur.customTemplates ?? [])],
+      });
+      notify(`"${copy.name}" 디자인을 복제했습니다.`);
+    },
+    [commitDoc, notify],
+  );
+
+  const handleOverwriteDesign = useCallback(
+    (silent = false) => {
+      const draft = designDraftRef.current;
+      if (!draft || draft.sourceKind !== 'existing' || !draft.editingDesignId) return;
+      const now = Date.now();
+      const cur = docRef.current;
+      const isActiveDesign = cur.templateId === draft.editingDesignId;
+      // If overwriting the active design, lock immutable snapshots for published past bulletins first!
+      const base = isActiveDesign ? lockPublishedBulletinsDesign(cur) : cur;
+      const nextList = (base.customTemplates ?? []).map((ct) =>
+        ct.id === draft.editingDesignId
+          ? {
+              ...ct,
+              palette: [...draft.palette],
+              pages: structuredClone(draft.pages),
+              updatedAt: now,
+            }
+          : ct,
+      );
+      commitDoc({
+        ...base,
+        customTemplates: nextList,
+        ...(isActiveDesign
+          ? {
+              palette: [...draft.palette],
+              pages: structuredClone(draft.pages),
+            }
+          : {}),
+      });
+      const cleanDraft: DesignDraft = { ...draft, dirty: false };
+      designDraftRef.current = cleanDraft;
+      setDesignDraft(cleanDraft);
+      if (!silent) {
+        notify(
+          isActiveDesign
+            ? `"${draft.name}"에 덮어쓰기 저장했습니다. (이미 발행된 지난 주보는 기존 스냅샷 유지)`
+            : `"${draft.name}"에 덮어쓰기 저장했습니다.`,
+        );
+      }
+    },
+    [commitDoc, notify],
+  );
+
+  const openSaveDesignModal = useCallback((mode: 'save-as' | 'save-new', afterLeave?: () => void) => {
+    const draft = designDraftRef.current;
+    if (!draft) return;
+    setSaveDesignModal({
+      mode,
+      name: mode === 'save-as' ? `${draft.name} (새 버전)` : draft.name,
+      season: draft.season || '일반주일',
+      applyToActive: mode === 'save-new',
+      afterLeave,
+    });
+  }, []);
+
+  const confirmSaveNewDesign = useCallback(() => {
+    if (!saveDesignModal) return;
+    const draft = designDraftRef.current;
+    if (!draft) return;
+    const cleanName = saveDesignModal.name.trim() || '새 주보 디자인';
+    const now = Date.now();
+    const saved: SavedTemplate = {
+      id: `custom-${uid()}`,
+      name: cleanName,
+      season: saveDesignModal.season || '일반주일',
+      palette: [...draft.palette],
+      pages: structuredClone(draft.pages),
+      baseTemplateId: draft.baseTemplateId,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const cur = docRef.current;
+    const base = saveDesignModal.applyToActive ? lockPublishedBulletinsDesign(cur) : cur;
+    commitDoc({
+      ...base,
+      customTemplates: [saved, ...(base.customTemplates ?? [])],
+      ...(saveDesignModal.applyToActive
+        ? {
+            templateId: saved.id,
+            palette: [...saved.palette],
+            pages: structuredClone(saved.pages),
+          }
+        : {}),
+    });
+
+    const nextDraft: DesignDraft = {
+      sourceKind: 'existing',
+      editingDesignId: saved.id,
+      name: saved.name,
+      season: saved.season,
+      baseTemplateId: saved.baseTemplateId,
+      templateId: saved.id,
+      palette: [...saved.palette],
+      pages: structuredClone(saved.pages),
+      dirty: false,
+    };
+    designDraftRef.current = nextDraft;
+    setDesignDraft(nextDraft);
+    const afterLeave = saveDesignModal.afterLeave;
+    setSaveDesignModal(null);
+    notify(
+      saveDesignModal.applyToActive
+        ? `"${saved.name}" 새 디자인을 저장하고 현재 주보에 적용했습니다.`
+        : `"${saved.name}" 새 디자인을 목록에 저장했습니다.`,
+    );
+    if (afterLeave) afterLeave();
+  }, [saveDesignModal, commitDoc, notify]);
+
+  const toggleDesignAutoSave = useCallback(() => {
+    setDesignAutoSave((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(DESIGN_AUTOSAVE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      notify(next ? '기존 디자인 편집 시 자동 덮어쓰기 저장을 켰습니다.' : '자동 저장을 껐습니다. 저장 버튼으로 수동 저장됩니다.');
+      return next;
+    });
+  }, [notify]);
+
+  // Optional auto-save for existing saved designs (600ms debounce)
+  useEffect(() => {
+    if (!isDesignEditor || !designAutoSave || !designDraft || designDraft.sourceKind !== 'existing' || !designDraft.dirty) {
+      return;
+    }
+    if (designAutoSaveTimerRef.current !== null) window.clearTimeout(designAutoSaveTimerRef.current);
+    designAutoSaveTimerRef.current = window.setTimeout(() => {
+      designAutoSaveTimerRef.current = null;
+      handleOverwriteDesign(true);
+    }, 600);
+    return () => {
+      if (designAutoSaveTimerRef.current !== null) {
+        window.clearTimeout(designAutoSaveTimerRef.current);
+        designAutoSaveTimerRef.current = null;
+      }
+    };
+  }, [isDesignEditor, designAutoSave, designDraft, handleOverwriteDesign]);
+
+  const guardDesignLeave = useCallback(
+    (action: () => void) => {
+      const draft = designDraftRef.current;
+      if (isDesignEditorRef.current && draft?.dirty) {
+        if (designAutoSave && draft.sourceKind === 'existing' && draft.editingDesignId) {
+          handleOverwriteDesign(true);
+          action();
+          return;
+        }
+        setPendingLeaveAction(() => action);
+        return;
+      }
+      action();
+    },
+    [designAutoSave, handleOverwriteDesign],
+  );
+
   const requestApplyTemplate = useCallback((templateId: string) => {
     const tpl = TEMPLATES.find((t) => t.id === templateId);
     if (!tpl) return;
@@ -805,12 +1219,45 @@ export default function App() {
 
   const confirmApplyTemplate = useCallback(() => {
     if (!pendingTemplate) return;
+    if (isDesignEditorRef.current && designDraftRef.current) {
+      const curDraft = designDraftRef.current;
+      if (pendingTemplate.kind === 'builtin') {
+        const tpl = TEMPLATES.find((t) => t.id === pendingTemplate.id);
+        if (tpl) {
+          const built = tpl.build(docRef.current.data);
+          commitDraft({
+            ...curDraft,
+            palette: built.palette,
+            pages: built.pages,
+          });
+          setSelectedIds([]);
+          setFitMap({});
+          notify(`"${tpl.name}" 레이아웃을 현재 편집 화면에 불러왔습니다. (저장 시 반영 · 원본 유지)`);
+        }
+      } else {
+        const tpl = (docRef.current.customTemplates ?? []).find((t) => t.id === pendingTemplate.id);
+        if (tpl) {
+          commitDraft({
+            ...curDraft,
+            palette: [...tpl.palette],
+            pages: structuredClone(tpl.pages),
+          });
+          setSelectedIds([]);
+          setFitMap({});
+          notify(`"${tpl.name}" 레이아웃을 현재 편집 화면에 불러왔습니다.`);
+        }
+      }
+      setPendingTemplate(null);
+      return;
+    }
+
+    const locked = lockPublishedBulletinsDesign(docRef.current);
     if (pendingTemplate.kind === 'builtin') {
       const tpl = TEMPLATES.find((t) => t.id === pendingTemplate.id);
       if (tpl) {
-        const built = tpl.build(docRef.current.data);
+        const built = tpl.build(locked.data);
         commitDoc({
-          ...docRef.current,
+          ...locked,
           templateId: tpl.id,
           palette: built.palette,
           pages: built.pages,
@@ -820,40 +1267,54 @@ export default function App() {
         notify(`"${tpl.name}" 시즌 템플릿을 적용했습니다. (글자 데이터 유지)`);
       }
     } else {
-      const tpl = (docRef.current.customTemplates ?? []).find((t) => t.id === pendingTemplate.id);
+      const tpl = (locked.customTemplates ?? []).find((t) => t.id === pendingTemplate.id);
       if (tpl) {
         commitDoc({
-          ...docRef.current,
+          ...locked,
           templateId: tpl.id,
           palette: [...tpl.palette],
           pages: structuredClone(tpl.pages),
         });
         setSelectedIds([]);
         setFitMap({});
-        notify(`내 템플릿 "${tpl.name}"을 적용했습니다. (글자 데이터 유지)`);
+        notify(`내 디자인 "${tpl.name}"을 적용했습니다. (글자 데이터 유지)`);
       }
     }
     setPendingTemplate(null);
-  }, [pendingTemplate, commitDoc, notify]);
+  }, [pendingTemplate, commitDoc, commitDraft, notify]);
 
   const handleSwapPalette = useCallback(
     (templateId: string) => {
       const tpl = TEMPLATES.find((t) => t.id === templateId);
       if (!tpl) return;
+      if (isDesignEditorRef.current && designDraftRef.current) {
+        const curDraft = designDraftRef.current;
+        const swapped = swapSeasonPalette(
+          { ...docRef.current, pages: curDraft.pages, palette: curDraft.palette },
+          templateId,
+        );
+        commitDraft({
+          ...curDraft,
+          palette: swapped.palette,
+          pages: swapped.pages,
+        });
+        notify(`배치를 유지한 채 "${tpl.name}" 시즌 색감만 적용했습니다.`);
+        return;
+      }
       const next = swapSeasonPalette(docRef.current, templateId);
       commitDoc(next);
       notify(`배치를 유지한 채 "${tpl.name}" 시즌 색감만 적용했습니다.`);
     },
-    [commitDoc, notify],
+    [commitDoc, commitDraft, notify],
   );
 
   const handleTogglePinEl = useCallback(
     (id: string) => {
-      const curPage = docRef.current.pages[pageIdxRef.current];
+      const curPage = getActivePages()[pageIdxRef.current];
       const nextEls = curPage.elements.map((e) => (e.id === id ? { ...e, pinned: !e.pinned } : e));
       updateCurrentPageElements(nextEls, true);
     },
-    [updateCurrentPageElements],
+    [getActivePages, updateCurrentPageElements],
   );
 
   const handleHighlightEl = useCallback((id: string) => {
@@ -863,20 +1324,23 @@ export default function App() {
   const saveCustomTemplate = useCallback(
     (name: string, season: string) => {
       const cur = docRef.current;
+      const srcPages = isDesignEditorRef.current && designDraftRef.current ? designDraftRef.current.pages : cur.pages;
+      const srcPalette = isDesignEditorRef.current && designDraftRef.current ? designDraftRef.current.palette : cur.palette;
+      const now = Date.now();
       const saved: SavedTemplate = {
         id: `custom-${uid()}`,
         name,
         season,
-        palette: [...cur.palette],
-        pages: structuredClone(cur.pages),
-        createdAt: Date.now(),
+        palette: [...srcPalette],
+        pages: structuredClone(srcPages),
+        createdAt: now,
+        updatedAt: now,
       };
       commitDoc({
         ...cur,
-        templateId: saved.id,
         customTemplates: [saved, ...(cur.customTemplates ?? [])],
       });
-      notify(`"${name}" 시즌 템플릿을 저장했습니다.`);
+      notify(`"${name}" 새 디자인을 목록에 저장했습니다.`);
     },
     [commitDoc, notify],
   );
@@ -884,11 +1348,20 @@ export default function App() {
   const deleteCustomTemplate = useCallback(
     (id: string) => {
       const cur = docRef.current;
+      const list = cur.customTemplates ?? [];
+      if (list.length <= 1) {
+        notify('최소 1개의 디자인은 남아 있어야 합니다.');
+        return;
+      }
+      if (cur.templateId === id) {
+        notify('현재 주보에 적용 중인 디자인은 다른 디자인을 먼저 적용한 뒤 삭제할 수 있습니다.');
+        return;
+      }
       commitDoc({
         ...cur,
-        customTemplates: (cur.customTemplates ?? []).filter((t) => t.id !== id),
+        customTemplates: list.filter((t) => t.id !== id),
       });
-      notify('저장된 템플릿을 삭제했습니다.');
+      notify('선택한 디자인을 삭제했습니다.');
     },
     [commitDoc, notify],
   );
@@ -1232,25 +1705,38 @@ export default function App() {
 
   const switchMode = useCallback(
     (nextMode: StudioMode) => {
-      setSelectedIds([]);
-      setShowMobileMenu(false);
-      setMobilePane(nextMode === 'weekly' ? 'panel' : 'canvas');
-      navigate({ page: nextMode === 'design' ? 'design' : 'admin' });
+      guardDesignLeave(() => {
+        setSelectedIds([]);
+        setShowMobileMenu(false);
+        if (nextMode === 'design') {
+          setDesignView('hub');
+          setDesignDraft(null);
+          designDraftRef.current = null;
+          setMobilePane('canvas');
+          navigate({ page: 'design' });
+        } else {
+          setDesignView('hub');
+          setDesignDraft(null);
+          designDraftRef.current = null;
+          setMobilePane('panel');
+          navigate({ page: 'admin' });
+        }
+      });
     },
-    [navigate],
+    [guardDesignLeave, navigate],
   );
 
   const handleOpenContentDrawer = useCallback(() => switchMode('weekly'), [switchMode]);
 
   const handleCopy = useCallback(() => {
-    const curPage = docRef.current.pages[pageIdxRef.current];
+    const curPage = getActivePages()[pageIdxRef.current];
     const ids = selectedIdsRef.current;
     const items = curPage.elements.filter((e) => ids.includes(e.id));
     if (items.length) {
       clipboardRef.current = items.map((x) => structuredClone(x));
       notify(`${items.length}개 요소 복사됨`);
     }
-  }, [notify]);
+  }, [getActivePages, notify]);
 
   const handlePaste = useCallback(() => {
     if (clipboardRef.current.length) duplicateSelected(clipboardRef.current);
@@ -1308,6 +1794,15 @@ export default function App() {
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
 
+      if (mod && key === 's' && isDesignEditorRef.current && designDraftRef.current) {
+        e.preventDefault();
+        if (designDraftRef.current.sourceKind === 'existing') {
+          handleOverwriteDesign(false);
+        } else {
+          openSaveDesignModal('save-new');
+        }
+        return;
+      }
       if (mod && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -1340,6 +1835,8 @@ export default function App() {
         setPendingTemplate(null);
         setPendingNextWeek(null);
         setPendingDeleteBulletin(null);
+        setSaveDesignModal(null);
+        setPendingLeaveAction(null);
         return;
       }
 
@@ -1363,7 +1860,7 @@ export default function App() {
       }
       if (mod && key === 'a') {
         e.preventDefault();
-        const curPage = docRef.current.pages[pageIdxRef.current];
+        const curPage = getActivePages()[pageIdxRef.current];
         setSelectedIds(curPage.elements.filter((x) => !x.locked && !x.hidden).map((x) => x.id));
         return;
       }
@@ -1392,7 +1889,7 @@ export default function App() {
         e.preventDefault();
         const [dx, dy] = moveMap[e.key];
         const idSet = new Set(ids);
-        const curPage = docRef.current.pages[pageIdxRef.current];
+        const curPage = getActivePages()[pageIdxRef.current];
         const next = curPage.elements.map((el) =>
           idSet.has(el.id) && !el.locked ? { ...el, x: r1(el.x + dx), y: r1(el.y + dy) } : el,
         );
@@ -1410,11 +1907,16 @@ export default function App() {
     ungroupSelected,
     handleCopy,
     handlePaste,
+    getActivePages,
+    handleOverwriteDesign,
+    openSaveDesignModal,
     updateCurrentPageElements,
   ]);
 
   const isWeekly = mode === 'weekly';
-  const isCanvasRoute = route.page === 'admin' || route.page === 'design';
+  const isCanvasRoute = route.page === 'admin' || isDesignEditor;
+  const canUndo = isDesignEditor ? draftPastRef.current.length > 0 : pastRef.current.length > 0;
+  const canRedo = isDesignEditor ? draftFutureRef.current.length > 0 : futureRef.current.length > 0;
   const pageOverCount = useMemo(
     () => page.elements.filter((e) => !e.hidden && fitMap[e.id]?.over).length,
     [page.elements, fitMap],
@@ -1478,10 +1980,15 @@ export default function App() {
                 role="tab"
                 aria-selected={route.page === 'data'}
                 className={route.page === 'data' ? 'active' : ''}
-                onClick={() => {
-                  setShowMobileMenu(false);
-                  navigate({ page: 'data' });
-                }}
+                onClick={() =>
+                  guardDesignLeave(() => {
+                    setShowMobileMenu(false);
+                    setDesignView('hub');
+                    setDesignDraft(null);
+                    designDraftRef.current = null;
+                    navigate({ page: 'data' });
+                  })
+                }
               >
                 <span className="mode-lbl-full">데이터 관리</span>
                 <span className="mode-lbl-short">데이터</span>
@@ -1501,10 +2008,15 @@ export default function App() {
                 role="tab"
                 aria-selected={route.page === 'print'}
                 className={route.page === 'print' ? 'active' : ''}
-                onClick={() => {
-                  setShowMobileMenu(false);
-                  navigate({ page: 'print', slug: activeSlug });
-                }}
+                onClick={() =>
+                  guardDesignLeave(() => {
+                    setShowMobileMenu(false);
+                    setDesignView('hub');
+                    setDesignDraft(null);
+                    designDraftRef.current = null;
+                    navigate({ page: 'print', slug: activeSlug });
+                  })
+                }
               >
                 <span className="mode-lbl-full">인쇄·발행</span>
                 <span className="mode-lbl-short">인쇄</span>
@@ -1513,34 +2025,35 @@ export default function App() {
 
             {isCanvasRoute && (
               <>
-                {/* Always-accessible weekly bulletin selector (newest-first) + Next Week */}
-                <div className="tb-bulletin-pick">
-                  <select
-                    value={doc.activeBulletinId}
-                    onChange={(e) => selectBulletin(e.target.value)}
-                    aria-label="상단 주보 선택"
-                  >
-                    {sortedBulletins.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.date} ({b.issue})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="tb-next-mini"
-                    onClick={createNextWeekBulletin}
-                    title="가장 최근 주보를 복사해 다음 주(+7일) 주보 만들기 (Auto 로테이션 자동 순환)"
-                  >
-                    +다음주
-                  </button>
-                </div>
+                {!isDesignEditor && (
+                  <div className="tb-bulletin-pick">
+                    <select
+                      value={doc.activeBulletinId}
+                      onChange={(e) => selectBulletin(e.target.value)}
+                      aria-label="상단 주보 선택"
+                    >
+                      {sortedBulletins.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.date} ({b.issue})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="tb-next-mini"
+                      onClick={createNextWeekBulletin}
+                      title="가장 최근 주보를 복사해 다음 주(+7일) 주보 만들기 (Auto 로테이션 자동 순환)"
+                    >
+                      +다음주
+                    </button>
+                  </div>
+                )}
 
                 <div className="tb-undo">
-                  <button type="button" onClick={undo} disabled={!pastRef.current.length} title="실행 취소 (Ctrl+Z)">
+                  <button type="button" onClick={undo} disabled={!canUndo} title="실행 취소 (Ctrl+Z)">
                     <UiIcon.Undo />
                   </button>
-                  <button type="button" onClick={redo} disabled={!futureRef.current.length} title="다시 실행 (Ctrl+Shift+Z)">
+                  <button type="button" onClick={redo} disabled={!canRedo} title="다시 실행 (Ctrl+Shift+Z)">
                     <UiIcon.Redo />
                   </button>
                 </div>
@@ -1603,7 +2116,7 @@ export default function App() {
                     : `클라우드 · ${storageLabel}`
                 : `저장 ${storageLabel}`}
             </span>
-            {route.page === 'design' && (
+            {isDesignEditor && (
               <button type="button" className="tb-btn soft tb-desktop-only" onClick={handleOpenContentDrawer}>
                 <UiIcon.EditDoc />
                 <span>주보 내용</span>
@@ -1612,7 +2125,7 @@ export default function App() {
             <button
               type="button"
               className="tb-btn"
-              onClick={() => navigate({ page: 'viewer', slug: activeSlug })}
+              onClick={() => guardDesignLeave(() => navigate({ page: 'viewer', slug: activeSlug }))}
               title={`교인용 주보 뷰어 열기 (/view/${activeSlug})`}
             >
               <UiIcon.Phone />
@@ -1666,7 +2179,7 @@ export default function App() {
               <button
                 type="button"
                 className="tb-btn primary tb-desktop-only"
-                onClick={() => navigate({ page: 'print', slug: activeSlug })}
+                onClick={() => guardDesignLeave(() => navigate({ page: 'print', slug: activeSlug }))}
               >
                 <UiIcon.Print />
                 <span>A4 인쇄</span>
@@ -1707,8 +2220,97 @@ export default function App() {
             onNavigate={navigate}
             onNotify={notify}
           />
+        ) : isDesignHub ? (
+          <DesignHubPage
+            doc={doc}
+            onOpenDesign={openDesignFromHub}
+            onApplyDesign={applyDesignFromHub}
+            onDuplicateDesign={duplicateDesignFromHub}
+            onDeleteDesign={deleteCustomTemplate}
+            onStartBlank={startBlankDesign}
+            onStartFromTemplate={startFromTemplate}
+          />
         ) : (
           <>
+            {isDesignEditor && designDraft && (
+              <div className="design-editor-bar">
+                <div className="deb-left">
+                  <button
+                    type="button"
+                    className="btn-sm"
+                    onClick={() =>
+                      guardDesignLeave(() => {
+                        setDesignView('hub');
+                        setDesignDraft(null);
+                        designDraftRef.current = null;
+                        setSelectedIds([]);
+                      })
+                    }
+                  >
+                    ← 디자인 목록
+                  </button>
+                  <span className={`deb-source-badge ${designDraft.sourceKind}`}>
+                    {designDraft.sourceKind === 'existing'
+                      ? '내 디자인 편집'
+                      : designDraft.sourceKind === 'blank'
+                        ? '신규 · 빈 도화지'
+                        : `템플릿으로 시작 · ${designDraft.baseTemplateName || ''} (원본 유지)`}
+                  </span>
+                  <strong className="deb-title">{designDraft.name}</strong>
+                  <span className={`deb-status${designDraft.dirty ? ' dirty' : ''}`}>
+                    {designDraft.sourceKind === 'existing'
+                      ? designDraft.dirty
+                        ? designAutoSave
+                          ? '자동 저장 중…'
+                          : '미저장 변경사항'
+                        : '저장됨'
+                      : '저장 전 (내 디자인에 새로 추가됩니다)'}
+                  </span>
+                </div>
+
+                <div className="deb-actions">
+                  {designDraft.sourceKind === 'existing' ? (
+                    <>
+                      <button
+                        type="button"
+                        className={`deb-auto-toggle${designAutoSave ? ' on' : ''}`}
+                        onClick={toggleDesignAutoSave}
+                        title="켜면 수정 즉시 이 디자인에 자동 덮어쓰기 저장됩니다"
+                      >
+                        자동 저장 {designAutoSave ? 'ON' : 'OFF'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-sm primary-sm"
+                        disabled={!designDraft.dirty}
+                        onClick={() => handleOverwriteDesign(false)}
+                        title="현재 열어둔 내 디자인에 덮어쓰기 저장 (이미 발행된 지난 주보는 기존 디자인 유지)"
+                      >
+                        덮어쓰기 저장
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-sm"
+                        onClick={() => openSaveDesignModal('save-as')}
+                        title="기존 디자인은 그대로 두고 새 이름으로 사본 저장"
+                      >
+                        다른 이름으로 저장
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-sm primary-sm"
+                      onClick={() => openSaveDesignModal('save-new')}
+                      title="내 디자인 목록에 새 디자인으로 저장 (기본 템플릿 원본은 변경되지 않습니다)"
+                    >
+                      새 디자인으로 저장
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className={`studio-main${isWeekly ? ' mode-weekly' : ''}`} data-mobile-pane={mobilePane}>
               {isWeekly ? (
                 <WeeklyQuickEditor
@@ -1740,7 +2342,7 @@ export default function App() {
                 <LeftStudioPanel
                   tab={leftTab}
                   onTabChange={setLeftTab}
-                  doc={doc}
+                  doc={canvasDoc}
                   page={page}
                   selectedIds={selectedIds}
                   fitMap={fitMap}
@@ -1761,7 +2363,7 @@ export default function App() {
               )}
 
               <StudioCanvas
-                doc={doc}
+                doc={canvasDoc}
                 page={page}
                 pageIdx={pageIdx}
                 selectedIds={selectedIds}
@@ -1791,7 +2393,7 @@ export default function App() {
 
               {!isWeekly && (
                 <RightInspector
-                  doc={doc}
+                  doc={canvasDoc}
                   page={page}
                   selectedEls={selectedEls}
                   onPatchEl={patchSelectedEl}
@@ -2080,6 +2682,126 @@ export default function App() {
                 >
                   서버 최신 불러오기 (권장)
                 </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Save New / Save-As Design Dialog */}
+        {saveDesignModal && (
+          <div className="modal-backdrop center" onPointerDown={() => setSaveDesignModal(null)}>
+            <div className="confirm-modal" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+              <h3>{saveDesignModal.mode === 'save-as' ? '다른 이름으로 저장' : '새 디자인으로 저장'}</h3>
+              <p>
+                {saveDesignModal.mode === 'save-as'
+                  ? '기존 디자인 원본은 그대로 두고, 내 디자인 목록에 새 항목으로 저장합니다.'
+                  : '내 디자인 목록에 새 항목으로 저장합니다. 기본 제공 템플릿 원본은 변경되지 않습니다.'}
+              </p>
+              <div className="cd-form" style={{ marginTop: 10 }}>
+                <label className="cd-field">
+                  <span>디자인 이름</span>
+                  <input
+                    type="text"
+                    value={saveDesignModal.name}
+                    placeholder="예: 2027 기본 주보 디자인"
+                    autoFocus
+                    onChange={(e) => setSaveDesignModal((cur) => (cur ? { ...cur, name: e.target.value } : null))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') confirmSaveNewDesign();
+                    }}
+                  />
+                </label>
+                <div className="cd-field">
+                  <span>시즌 태그</span>
+                  <div className="season-pills">
+                    {DESIGN_SEASONS.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        className={saveDesignModal.season === s ? 'active' : ''}
+                        onClick={() => setSaveDesignModal((cur) => (cur ? { ...cur, season: s } : null))}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <label className="check-row" style={{ marginTop: 4 }}>
+                  <input
+                    type="checkbox"
+                    checked={saveDesignModal.applyToActive}
+                    onChange={(e) =>
+                      setSaveDesignModal((cur) => (cur ? { ...cur, applyToActive: e.target.checked } : null))
+                    }
+                  />
+                  <span>저장과 동시에 현재 주보 디자인으로 바로 적용 (발행된 지난 주보는 기존 스냅샷 유지)</span>
+                </label>
+              </div>
+              <div className="confirm-actions">
+                <button type="button" className="btn-sm" onClick={() => setSaveDesignModal(null)}>
+                  취소
+                </button>
+                <button type="button" className="btn-sm primary-sm" onClick={confirmSaveNewDesign}>
+                  저장
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Unsaved Design Changes Leave Guard Dialog */}
+        {pendingLeaveAction && designDraft && (
+          <div className="modal-backdrop center" onPointerDown={() => setPendingLeaveAction(null)}>
+            <div className="confirm-modal" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+              <h3>저장하지 않은 디자인 변경사항이 있습니다</h3>
+              <p>
+                <strong>&ldquo;{designDraft.name}&rdquo;</strong> 편집 내용을 저장하지 않고 이동하면 수정한 배치가
+                사라집니다.
+              </p>
+              <div className="confirm-actions">
+                <button type="button" className="btn-sm" onClick={() => setPendingLeaveAction(null)}>
+                  계속 편집
+                </button>
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => {
+                    const next = pendingLeaveAction;
+                    setPendingLeaveAction(null);
+                    if (designDraftRef.current) {
+                      designDraftRef.current = { ...designDraftRef.current, dirty: false };
+                    }
+                    next();
+                  }}
+                >
+                  저장 안 하고 나가기
+                </button>
+                {designDraft.sourceKind === 'existing' ? (
+                  <button
+                    type="button"
+                    className="btn-sm primary-sm"
+                    onClick={() => {
+                      const next = pendingLeaveAction;
+                      setPendingLeaveAction(null);
+                      handleOverwriteDesign(false);
+                      next();
+                    }}
+                  >
+                    덮어쓰기 저장 후 이동
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-sm primary-sm"
+                    onClick={() => {
+                      const next = pendingLeaveAction;
+                      setPendingLeaveAction(null);
+                      openSaveDesignModal('save-new', next);
+                    }}
+                  >
+                    새 디자인으로 저장
+                  </button>
+                )}
               </div>
             </div>
           </div>

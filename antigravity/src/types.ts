@@ -100,6 +100,9 @@ export interface SavedTemplate {
   palette: string[];
   pages: StudioPage[];
   createdAt: number;
+  updatedAt?: number;
+  /** 이 디자인을 처음 시작할 때 바탕이 된 기본 템플릿 ID (또는 'blank') */
+  baseTemplateId?: string;
 }
 
 export interface WeeklyIssue {
