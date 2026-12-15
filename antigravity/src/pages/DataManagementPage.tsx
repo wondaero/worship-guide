@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { UiIcon } from '../icons';
 import { uid } from '../store';
 import type { ChurchInfoData, RotationGroup } from '../types';
@@ -15,6 +15,67 @@ interface DataManagementPageProps {
 
 type DataSubTab = 'rotations' | 'church';
 
+/** 줄바꿈 전용 명단 파서 — 쉼표(,)를 그대로 유지해 "김OO, 이OO" 같은 2인 1조도 한 줄로 입력 가능 */
+function parseMemberLines(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+interface AutoGrowTextareaProps {
+  value: string;
+  onChange: (next: string) => void;
+  placeholder?: string;
+  autoFocus?: boolean;
+  minHeight?: number;
+  maxHeight?: number;
+  onSubmitShortcut?: () => void;
+  className?: string;
+}
+
+function AutoGrowTextarea({
+  value,
+  onChange,
+  placeholder,
+  autoFocus,
+  minHeight = 58,
+  maxHeight = 240,
+  onSubmitShortcut,
+  className = 'rot-textarea',
+}: AutoGrowTextareaProps) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextH = Math.min(el.scrollHeight, maxHeight);
+    el.style.height = `${Math.max(minHeight, nextH)}px`;
+    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden';
+  }, [value, minHeight, maxHeight]);
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && onSubmitShortcut) {
+      e.preventDefault();
+      onSubmitShortcut();
+    }
+  };
+
+  return (
+    <textarea
+      ref={ref}
+      className={className}
+      rows={2}
+      value={value}
+      autoFocus={autoFocus}
+      placeholder={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={handleKeyDown}
+    />
+  );
+}
+
 export function DataManagementPage({
   rotations,
   church,
@@ -28,7 +89,7 @@ export function DataManagementPage({
   const [newTitle, setNewTitle] = useState('');
   const [newMembersRaw, setNewMembersRaw] = useState('');
   const [newAuto, setNewAuto] = useState(true);
-  const [memberDrafts, setMemberDrafts] = useState<Record<string, string>>({});
+  const [editDrafts, setEditDrafts] = useState<Record<string, string>>({});
   const [editingGroupIds, setEditingGroupIds] = useState<Record<string, boolean>>({});
   const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
   const [editingTitleVal, setEditingTitleVal] = useState('');
@@ -43,10 +104,7 @@ export function DataManagementPage({
       onNotify(`"${title}" 변수가 이미 존재합니다. 다른 이름을 입력해 주세요.`);
       return;
     }
-    const members = newMembersRaw
-      .split(/[,\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const members = parseMemberLines(newMembersRaw);
     const created: RotationGroup = {
       id: `rot-${uid()}`,
       title,
@@ -60,7 +118,7 @@ export function DataManagementPage({
     }
     setNewTitle('');
     setNewMembersRaw('');
-    onNotify(`"{{${title}}}" 로테이션 항목을 추가했습니다.`);
+    onNotify(`"{{${title}}}" 로테이션 항목을 추가했습니다 (${members.length}명).`);
   };
 
   const commitRename = (group: RotationGroup) => {
@@ -96,55 +154,49 @@ export function DataManagementPage({
     selectActiveMember(group, nextIdx);
   };
 
-  const addMembersToGroup = (group: RotationGroup) => {
-    const raw = (memberDrafts[group.id] || '').trim();
-    if (!raw) return;
-    const added = raw
-      .split(/[,\n]/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (!added.length) return;
-    const nextMembers = [...group.members, ...added];
-    const next = rotations.map((r) => (r.id === group.id ? { ...r, members: nextMembers } : r));
-    onChangeRotations(next);
-    setMemberDrafts((prev) => ({ ...prev, [group.id]: '' }));
-    if (group.members.length === 0 && added[0]) {
-      onSyncRotationToActiveBulletin(group.title, added[0]);
+  const startEditGroup = (group: RotationGroup) => {
+    setEditDrafts((prev) => ({ ...prev, [group.id]: group.members.join('\n') }));
+    setEditingGroupIds((prev) => ({ ...prev, [group.id]: true }));
+  };
+
+  const cancelEditGroup = (groupId: string) => {
+    setEditingGroupIds((prev) => ({ ...prev, [groupId]: false }));
+    setEditDrafts((prev) => {
+      const next = { ...prev };
+      delete next[groupId];
+      return next;
+    });
+  };
+
+  const saveEditedMembers = (group: RotationGroup) => {
+    const raw = editDrafts[group.id] ?? group.members.join('\n');
+    const nextMembers = parseMemberLines(raw);
+    const prevSafeIdx = group.members.length > 0 ? Math.min(group.activeIndex, group.members.length - 1) : 0;
+    const prevActiveName = group.members[prevSafeIdx] ?? '';
+
+    let nextIdx = 0;
+    if (nextMembers.length > 0) {
+      const foundIdx = prevActiveName ? nextMembers.indexOf(prevActiveName) : -1;
+      nextIdx = foundIdx >= 0 ? foundIdx : Math.min(prevSafeIdx, nextMembers.length - 1);
     }
-  };
 
-  const removeMember = (group: RotationGroup, idx: number) => {
-    const nextMembers = group.members.filter((_, i) => i !== idx);
-    const nextIdx =
-      nextMembers.length === 0
-        ? 0
-        : idx < group.activeIndex
-          ? group.activeIndex - 1
-          : Math.min(group.activeIndex, nextMembers.length - 1);
-    const next = rotations.map((r) =>
+    const nextList = rotations.map((r) =>
       r.id === group.id ? { ...r, members: nextMembers, activeIndex: nextIdx } : r,
     );
-    onChangeRotations(next);
-  };
-
-  const moveMember = (group: RotationGroup, idx: number, dir: -1 | 1) => {
-    const target = idx + dir;
-    if (target < 0 || target >= group.members.length) return;
-    const activeName = group.members[group.activeIndex];
-    const nextMembers = [...group.members];
-    const [picked] = nextMembers.splice(idx, 1);
-    nextMembers.splice(target, 0, picked);
-    const nextIdx = Math.max(0, nextMembers.indexOf(activeName));
-    const next = rotations.map((r) =>
-      r.id === group.id ? { ...r, members: nextMembers, activeIndex: nextIdx } : r,
-    );
-    onChangeRotations(next);
+    onChangeRotations(nextList);
+    const nextActiveName = nextMembers[nextIdx] ?? '';
+    if (nextActiveName !== prevActiveName) {
+      onSyncRotationToActiveBulletin(group.title, nextActiveName);
+    }
+    cancelEditGroup(group.id);
+    onNotify(`"{{${group.title}}}" 명단을 저장했습니다 (${nextMembers.length}명).`);
   };
 
   const deleteGroup = (group: RotationGroup) => {
     if (!window.confirm(`"${group.title}" 로테이션 항목과 명단을 삭제할까요?`)) return;
     const next = rotations.filter((r) => r.id !== group.id);
     onChangeRotations(next);
+    cancelEditGroup(group.id);
     onNotify(`"{{${group.title}}}" 로테이션 항목을 삭제했습니다.`);
   };
 
@@ -210,14 +262,12 @@ export function DataManagementPage({
                   />
                 </label>
                 <label className="cd-field">
-                  <span>명단 (쉼표 또는 줄바꿈 구분)</span>
-                  <input
+                  <span>명단 (줄바꿈으로 구분 · 쉼표 포함 가능)</span>
+                  <AutoGrowTextarea
                     value={newMembersRaw}
-                    onChange={(e) => setNewMembersRaw(e.target.value)}
-                    placeholder="예: 홍OO 집사, 김OO 권사, 이OO 집사"
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') addRotationGroup();
-                    }}
+                    onChange={setNewMembersRaw}
+                    placeholder={'홍OO 집사\n김OO 권사\n이OO 집사, 박OO 집사'}
+                    onSubmitShortcut={addRotationGroup}
                   />
                 </label>
                 <div className="rot-create-actions">
@@ -247,6 +297,9 @@ export function DataManagementPage({
                   const nextIdx = g.members.length > 0 ? (g.auto ? (safeIdx + 1) % g.members.length : safeIdx) : 0;
                   const nextVal = g.members[nextIdx] ?? '—';
                   const isEditing = Boolean(editingGroupIds[g.id]);
+                  const showEditor = isEditing || g.members.length === 0;
+                  const draftVal = editDrafts[g.id] ?? g.members.join('\n');
+                  const draftCount = parseMemberLines(draftVal).length;
 
                   return (
                     <article key={g.id} className="rot-card">
@@ -303,24 +356,11 @@ export function DataManagementPage({
                           <button
                             type="button"
                             className={`rot-edit-toggle${isEditing ? ' active' : ''}`}
-                            onClick={() =>
-                              setEditingGroupIds((prev) => ({ ...prev, [g.id]: !prev[g.id] }))
-                            }
+                            onClick={() => (isEditing ? cancelEditGroup(g.id) : startEditGroup(g))}
                             aria-pressed={isEditing}
                           >
-                            {isEditing ? '완료' : '편집'}
+                            {isEditing ? '닫기' : '편집'}
                           </button>
-                          {isEditing && (
-                            <button
-                              type="button"
-                              className="btn-icon"
-                              onClick={() => deleteGroup(g)}
-                              title="로테이션 항목 삭제"
-                              aria-label={`${g.title} 삭제`}
-                            >
-                              ×
-                            </button>
-                          )}
                         </div>
                       </div>
 
@@ -343,11 +383,50 @@ export function DataManagementPage({
                         </div>
                       </div>
 
-                      <div className="rot-members">
-                        {g.members.length === 0 ? (
-                          <p className="rot-empty-hint">아래에 이름을 입력해 명단을 추가하세요.</p>
-                        ) : (
-                          g.members.map((m, idx) => {
+                      {showEditor ? (
+                        <div className="rot-edit-box">
+                          <div className="rot-edit-hint-row">
+                            <span>한 줄에 한 명(또는 한 조)씩 입력하세요 · 쉼표 유지</span>
+                            <span className="rot-edit-count">{draftCount}명</span>
+                          </div>
+                          <AutoGrowTextarea
+                            value={draftVal}
+                            autoFocus={isEditing}
+                            placeholder={'홍OO 집사\n김OO 권사\n이OO 집사, 박OO 집사'}
+                            onChange={(val) => setEditDrafts((prev) => ({ ...prev, [g.id]: val }))}
+                            onSubmitShortcut={() => saveEditedMembers(g)}
+                          />
+                          <div className="rot-edit-actions">
+                            <button
+                              type="button"
+                              className="rot-delete-btn"
+                              onClick={() => deleteGroup(g)}
+                            >
+                              항목 삭제
+                            </button>
+                            <div className="rot-edit-actions-right">
+                              {g.members.length > 0 && (
+                                <button
+                                  type="button"
+                                  className="btn-sm"
+                                  onClick={() => cancelEditGroup(g.id)}
+                                >
+                                  취소
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn-sm primary-sm"
+                                onClick={() => saveEditedMembers(g)}
+                              >
+                                명단 저장
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="rot-members">
+                          {g.members.map((m, idx) => {
                             const isActive = idx === safeIdx;
                             return (
                               <div key={`${g.id}-${idx}`} className={`rot-member-chip${isActive ? ' active' : ''}`}>
@@ -360,48 +439,9 @@ export function DataManagementPage({
                                   <span className="rot-idx">{idx + 1}</span>
                                   <span>{m}</span>
                                 </button>
-                                {isEditing && (
-                                  <div className="rot-member-ops">
-                                    <button
-                                      type="button"
-                                      disabled={idx === 0}
-                                      onClick={() => moveMember(g, idx, -1)}
-                                      title="앞으로 이동"
-                                    >
-                                      ‹
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={idx === g.members.length - 1}
-                                      onClick={() => moveMember(g, idx, 1)}
-                                      title="뒤로 이동"
-                                    >
-                                      ›
-                                    </button>
-                                    <button type="button" onClick={() => removeMember(g, idx)} title="명단에서 삭제">
-                                      ×
-                                    </button>
-                                  </div>
-                                )}
                               </div>
                             );
-                          })
-                        )}
-                      </div>
-
-                      {(isEditing || g.members.length === 0) && (
-                        <div className="rot-add-row">
-                          <input
-                            value={memberDrafts[g.id] || ''}
-                            onChange={(e) => setMemberDrafts((prev) => ({ ...prev, [g.id]: e.target.value }))}
-                            placeholder="이름 추가 (쉼표로 여러 명 가능)"
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') addMembersToGroup(g);
-                            }}
-                          />
-                          <button type="button" className="btn-sm" onClick={() => addMembersToGroup(g)}>
-                            + 추가
-                          </button>
+                          })}
                         </div>
                       )}
                     </article>
