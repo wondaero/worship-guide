@@ -13,7 +13,7 @@ interface PrintPageProps {
   onPatchDoc: (patch: Partial<StudioDoc>) => void;
   onSetBulletinStatus: (bulletinId: string, status: BulletinStatus) => void;
   onSelectBulletin: (bulletinId: string) => void;
-  onPrintNow: () => void;
+  onPrintNow: (overridePages?: StudioDoc['pages'], offset?: { x: number; y: number }) => void;
   onNavigate: (route: AppRoute) => void;
   onNotify: (msg: string) => void;
 }
@@ -30,6 +30,7 @@ export function PrintPage({
 }: PrintPageProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(0.48);
+  const [preferCurrentDesign, setPreferCurrentDesign] = useState(false);
 
   const sorted = useMemo(() => sortBulletinsDesc(doc.bulletins), [doc.bulletins]);
   const targetBulletin = useMemo(() => {
@@ -40,6 +41,11 @@ export function PrintPage({
     return doc.bulletins.find((b) => b.id === doc.activeBulletinId) ?? sorted[0];
   }, [slug, doc.bulletins, doc.activeBulletinId, sorted]);
 
+  // Reset toggle whenever user switches to another week
+  useEffect(() => {
+    setPreferCurrentDesign(false);
+  }, [targetBulletin?.id]);
+
   // Sync active bulletin so window.print() renders the exact requested slug
   useEffect(() => {
     if (targetBulletin && targetBulletin.id !== doc.activeBulletinId) {
@@ -47,13 +53,24 @@ export function PrintPage({
     }
   }, [targetBulletin, doc.activeBulletinId, onSelectBulletin]);
 
+  const historicalDesign = useMemo(() => {
+    const id = targetBulletin?.designId;
+    if (!id || id === 'active') return null;
+    return doc.designSnapshots?.[id] ?? null;
+  }, [targetBulletin?.designId, doc.designSnapshots]);
+
+  const usingHistorical = Boolean(historicalDesign && !preferCurrentDesign);
+  const renderPages = usingHistorical && historicalDesign ? historicalDesign.pages : doc.pages;
+  const renderOffsetX = usingHistorical && historicalDesign ? historicalDesign.backOffsetX : doc.backOffsetX;
+  const renderOffsetY = usingHistorical && historicalDesign ? historicalDesign.backOffsetY : doc.backOffsetY;
+
   const targetData = useMemo(
     () => composeBulletinData(doc.church, targetBulletin),
     [doc.church, targetBulletin],
   );
   const unresolvedVars = useMemo(
-    () => collectDocUnresolvedVars(doc.pages, targetData),
-    [doc.pages, targetData],
+    () => collectDocUnresolvedVars(renderPages, targetData),
+    [renderPages, targetData],
   );
 
   useEffect(() => {
@@ -62,7 +79,7 @@ export function PrintPage({
     const calc = () => {
       if (el.clientWidth < 60) return;
       const stacked = el.clientWidth < 860;
-      const availW = stacked ? el.clientWidth - 28 : (el.clientWidth - 48) / Math.min(2, doc.pages.length);
+      const availW = stacked ? el.clientWidth - 28 : (el.clientWidth - 48) / Math.min(2, renderPages.length);
       const availH = stacked ? Math.max(240, el.clientHeight * 0.7) : Math.max(280, el.clientHeight - 56);
       setScale(Math.max(0.18, Math.min(0.8, availW / (SHEET_W * PX_MM), availH / (SHEET_H * PX_MM))));
     };
@@ -70,7 +87,7 @@ export function PrintPage({
     const ro = new ResizeObserver(calc);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [doc.pages.length]);
+  }, [renderPages.length]);
 
   const wPx = SHEET_W * PX_MM * scale;
   const hPx = SHEET_H * PX_MM * scale;
@@ -111,7 +128,7 @@ export function PrintPage({
               onSetBulletinStatus(targetBulletin.id, next);
               onNotify(
                 next === 'published'
-                  ? `/view/${targetBulletin.slug} 주보를 교인에게 공개(발행)했습니다.`
+                  ? `/view/${targetBulletin.slug} 주보를 교인에게 공개(발행)하고 현재 시즌 디자인을 스냅샷 보관했습니다.`
                   : '주보를 임시저장(비공개)으로 전환했습니다.',
               );
             }}
@@ -151,12 +168,38 @@ export function PrintPage({
               onChange={(e) => onPatchDoc({ backOffsetY: parseFloat(e.target.value) || 0 })}
             />
           </label>
-          <button type="button" className="tb-btn primary" onClick={onPrintNow}>
+          <button
+            type="button"
+            className="tb-btn primary"
+            onClick={() =>
+              onPrintNow(
+                usingHistorical ? renderPages : undefined,
+                usingHistorical ? { x: renderOffsetX, y: renderOffsetY } : undefined,
+              )
+            }
+          >
             <UiIcon.Print />
             <span>A4 양면 인쇄</span>
           </button>
         </div>
       </div>
+
+      {historicalDesign && (
+        <div className="pp-snapshot-bar">
+          <span>
+            {usingHistorical
+              ? `발행 당시 보관된 시즌 디자인(${historicalDesign.name})으로 표시 중입니다.`
+              : '현재 활성 디자인으로 미리보기 중입니다.'}
+          </span>
+          <button
+            type="button"
+            className="btn-sm"
+            onClick={() => setPreferCurrentDesign((v) => !v)}
+          >
+            {usingHistorical ? '현재 디자인으로 보기' : '발행 당시 디자인으로 보기'}
+          </button>
+        </div>
+      )}
 
       {unresolvedVars.length > 0 && (
         <div className="pp-warn-bar">
@@ -170,7 +213,7 @@ export function PrintPage({
       </div>
 
       <div className="proof-body pp-body" ref={wrapRef}>
-        {doc.pages.map((p, idx) => (
+        {renderPages.map((p, idx) => (
           <div key={p.id} className="proof-sheet-col">
             <div className="proof-sheet-title">
               {idx + 1}면 · {p.name} <span>({p.subtitle})</span>
@@ -193,8 +236,8 @@ export function PrintPage({
                 <div
                   className="sheet-elements"
                   style={
-                    idx === 1 && (doc.backOffsetX || doc.backOffsetY)
-                      ? { transform: `translate(${doc.backOffsetX}mm, ${doc.backOffsetY}mm)` }
+                    idx === 1 && (renderOffsetX || renderOffsetY)
+                      ? { transform: `translate(${renderOffsetX}mm, ${renderOffsetY}mm)` }
                       : undefined
                   }
                 >

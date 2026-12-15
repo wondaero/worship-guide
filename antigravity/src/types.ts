@@ -221,6 +221,8 @@ export interface WeeklyBulletin {
   issue: string; // 예: 2026-50, 제 50호 등 형식 무관
   /** 임시저장(draft) vs 교인 공개(published) */
   status: BulletinStatus;
+  /** 이 주보가 발행 시점에 연결한 시즌 디자인 ID ('active' 또는 'd-xxxxxxxx') */
+  designId?: string;
   /** 이 주보 생성/편집 시점에 박제된 {{변수}} 스냅샷 (히스토리 오염 방지) */
   vars: Record<string, string>;
   sermon: {
@@ -241,8 +243,23 @@ export interface WeeklyBulletin {
   updatedAt: number;
 }
 
+/** 발행 시점에 보관되는 시즌별 디자인 스냅샷 (과거 주보 인쇄 원형 보존용) */
+export interface DesignSnapshot {
+  id: string;
+  name: string;
+  templateId: string;
+  format: PageFormat;
+  foldWidths: [number, number, number];
+  safeMargin: number;
+  backOffsetX: number;
+  backOffsetY: number;
+  palette: string[];
+  pages: StudioPage[];
+  savedAt: number;
+}
+
 /** 렌더링/편집용 통합 뷰 (church 고정 정보 + 현재 주보 내용) */
-export type BulletinData = ChurchInfoData & Omit<WeeklyBulletin, 'id' | 'slug' | 'status' | 'vars' | 'publishedAt' | 'updatedAt'> & {
+export type BulletinData = ChurchInfoData & Omit<WeeklyBulletin, 'id' | 'slug' | 'status' | 'designId' | 'vars' | 'publishedAt' | 'updatedAt'> & {
   /** 현재 활성 주보의 {{변수}} 스냅샷 (선택적 전달) */
   vars?: Record<string, string>;
 };
@@ -266,6 +283,8 @@ export interface StudioDoc {
   backOffsetY: number; // mm
   palette: string[];
   pages: StudioPage[];
+  /** 발행된 주보들이 참조하는 과거 시즌 디자인 스냅샷 맵 (id -> DesignSnapshot) */
+  designSnapshots?: Record<string, DesignSnapshot>;
   /** 분리된 교회 고정 정보 + 동적 로테이션 기준표 + 주차별 주보 배열 */
   church: ChurchInfoData;
   rotations: RotationGroup[];

@@ -182,11 +182,24 @@ async function offloadDocImagesToStorage(doc: StudioDoc): Promise<{ doc: StudioD
         })),
       )
     : doc.customTemplates;
+  let nextDesignSnapshots = doc.designSnapshots;
+  let snapChanged = false;
+  if (doc.designSnapshots) {
+    const entries = await Promise.all(
+      Object.entries(doc.designSnapshots).map(async ([k, snap]) => {
+        const offPages = await offloadPagesImages(snap.pages);
+        if (offPages.some((p, i) => p !== snap.pages[i])) snapChanged = true;
+        return [k, { ...snap, pages: offPages }] as const;
+      }),
+    );
+    nextDesignSnapshots = Object.fromEntries(entries);
+  }
 
   const changed =
     nextPages.some((p, i) => p !== doc.pages[i]) ||
     nextUploads.some((u, i) => u !== doc.uploads[i]) ||
-    Boolean(nextCustomTemplates?.some((ct, i) => ct.pages !== doc.customTemplates?.[i]?.pages));
+    Boolean(nextCustomTemplates?.some((ct, i) => ct.pages !== doc.customTemplates?.[i]?.pages)) ||
+    snapChanged;
 
   if (!changed) return { doc, changed: false };
   return {
@@ -195,6 +208,7 @@ async function offloadDocImagesToStorage(doc: StudioDoc): Promise<{ doc: StudioD
       pages: nextPages,
       uploads: nextUploads,
       customTemplates: nextCustomTemplates,
+      designSnapshots: nextDesignSnapshots,
     },
     changed: true,
   };
@@ -215,9 +229,49 @@ export type PublicBulletinFetchResult =
   | { status: 'error'; error: string };
 
 export type AdminCloudFetchResult =
-  | { status: 'ok'; doc: StudioDoc }
-  | { status: 'empty' }
+  | { status: 'ok'; doc: StudioDoc; serverUpdatedAt: number }
+  | { status: 'empty'; serverUpdatedAt: number }
   | { status: 'error'; error: string };
+
+export interface CloudSyncResult {
+  ok: boolean;
+  conflict?: boolean;
+  serverUpdatedAt?: number;
+  error?: string;
+  offloadedDoc?: StudioDoc;
+}
+
+function parseIsoMs(val: unknown): number {
+  if (!val) return 0;
+  const ms = Date.parse(String(val));
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function maxServerMs(rows: Array<{ updated_at?: unknown } | null | undefined>): number {
+  let max = 0;
+  for (const r of rows) {
+    const ms = parseIsoMs(r?.updated_at);
+    if (ms > max) max = ms;
+  }
+  return max;
+}
+
+/** 서버 4개 테이블의 최신 updated_at만 초경량 조회 (다기기 덮어쓰기 충돌 감지용) */
+async function fetchCloudLatestTimestampMs(): Promise<number | null> {
+  if (!supabase) return null;
+  try {
+    const [c, r, d, b] = await Promise.all([
+      supabase.from(TABLES.church).select('updated_at').order('updated_at', { ascending: false }).limit(1),
+      supabase.from(TABLES.rotations).select('updated_at').order('updated_at', { ascending: false }).limit(1),
+      supabase.from(TABLES.designs).select('updated_at').order('updated_at', { ascending: false }).limit(1),
+      supabase.from(TABLES.issues).select('updated_at').order('updated_at', { ascending: false }).limit(1),
+    ]);
+    if (c.error || r.error || d.error || b.error) return null;
+    return maxServerMs([c.data?.[0], r.data?.[0], d.data?.[0], b.data?.[0]]);
+  } catch {
+    return null;
+  }
+}
 
 function rowToBulletin(row: Record<string, unknown>): WeeklyBulletin {
   const content = (row.content || {}) as Partial<WeeklyBulletin>;
@@ -228,6 +282,7 @@ function rowToBulletin(row: Record<string, unknown>): WeeklyBulletin {
     date,
     issue: String(row.issue_no ?? content.issue ?? ''),
     status: row.status === 'published' ? 'published' : 'draft',
+    designId: row.design_id ? String(row.design_id) : 'active',
     vars: (row.vars && typeof row.vars === 'object' ? row.vars : {}) as Record<string, string>,
     sermon: content.sermon ?? { series: '', title: '', scripture: '', preacher: '' },
     services: Array.isArray(content.services) ? content.services : [],
@@ -248,10 +303,10 @@ export async function fetchPublicBulletinFromCloud(
   try {
     const [churchRes, designRes, listRes] = await Promise.all([
       supabase.from(TABLES.church).select('data').eq('id', 'default').maybeSingle(),
-      supabase.from(TABLES.designs).select('palette').eq('id', 'active').maybeSingle(),
+      supabase.from(TABLES.designs).select('id, palette'),
       supabase
         .from(TABLES.issues)
-        .select('id, slug, service_date, issue_no, status, content, vars, published_at, updated_at')
+        .select('id, slug, service_date, issue_no, status, design_id, content, vars, published_at, updated_at')
         .eq('status', 'published')
         .order('service_date', { ascending: false })
         .limit(60),
@@ -263,8 +318,13 @@ export async function fetchPublicBulletinFromCloud(
     const all = listRes.data.map((r) => rowToBulletin(r as Record<string, unknown>));
     const target = slug ? all.find((b) => b.slug === slug) ?? all[0] : all[0];
     const church = (churchRes.data?.data ?? {}) as ChurchInfoData;
-    const palette = Array.isArray(designRes.data?.palette)
-      ? (designRes.data.palette as string[])
+    const designRows = (designRes.data ?? []) as Array<{ id: string; palette?: unknown }>;
+    const matchedDesign =
+      designRows.find((d) => d.id === target.designId) ??
+      designRows.find((d) => d.id === 'active') ??
+      designRows[0];
+    const palette = Array.isArray(matchedDesign?.palette)
+      ? (matchedDesign.palette as string[])
       : ['#6E7F5E', '#A85C3A', '#FBFAF6', '#2D2A26'];
 
     return {
@@ -294,7 +354,7 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<Ad
     const [churchRes, rotRes, designRes, bulRes] = await Promise.all([
       supabase.from(TABLES.church).select('data, updated_at').eq('id', 'default').maybeSingle(),
       supabase.from(TABLES.rotations).select('*').order('sort_order', { ascending: true }),
-      supabase.from(TABLES.designs).select('*').eq('id', 'active').maybeSingle(),
+      supabase.from(TABLES.designs).select('*').limit(50),
       supabase.from(TABLES.issues).select('*').order('service_date', { ascending: false }).limit(200),
     ]);
 
@@ -303,11 +363,19 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<Ad
       return { status: 'error', error: err.message };
     }
 
+    const designRows = (designRes.data ?? []) as Array<Record<string, unknown>>;
     const hasRots = Boolean(rotRes.data && rotRes.data.length > 0);
     const hasBuls = Boolean(bulRes.data && bulRes.data.length > 0);
-    if (!churchRes.data && !designRes.data && !hasRots && !hasBuls) {
-      return { status: 'empty' };
+    if (!churchRes.data && designRows.length === 0 && !hasRots && !hasBuls) {
+      return { status: 'empty', serverUpdatedAt: 0 };
     }
+
+    const serverUpdatedAt = maxServerMs([
+      churchRes.data as { updated_at?: unknown } | null,
+      ...(rotRes.data ?? []),
+      ...designRows,
+      ...(bulRes.data ?? []),
+    ]);
 
     const church: ChurchInfoData = churchRes.data?.data
       ? { ...fallbackDoc.church, ...(churchRes.data.data as Partial<ChurchInfoData>) }
@@ -328,10 +396,33 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<Ad
       : fallbackDoc.bulletins;
 
     const active = bulletins[0];
-    const d = designRes.data as Record<string, unknown> | null;
+    const d = designRows.find((row) => row.id === 'active') ?? designRows[0] ?? null;
+
+    const designSnapshots: NonNullable<StudioDoc['designSnapshots']> = {};
+    for (const row of designRows) {
+      const id = String(row.id || '');
+      if (!id || id === 'active') continue;
+      if (!Array.isArray(row.pages) || row.pages.length === 0) continue;
+      designSnapshots[id] = {
+        id,
+        name: String(row.name || '시즌 디자인'),
+        templateId: String(row.template_id || fallbackDoc.templateId),
+        format: row.layout_type === 'bifold-a4' ? 'bifold-a4' : 'trifold-a4',
+        foldWidths: Array.isArray(row.fold_widths)
+          ? (row.fold_widths as [number, number, number])
+          : fallbackDoc.foldWidths,
+        safeMargin: typeof row.safe_margin_mm === 'number' ? row.safe_margin_mm : fallbackDoc.safeMargin,
+        backOffsetX: typeof row.back_offset_x === 'number' ? row.back_offset_x : 0,
+        backOffsetY: typeof row.back_offset_y === 'number' ? row.back_offset_y : 0,
+        palette: Array.isArray(row.palette) ? (row.palette as string[]) : fallbackDoc.palette,
+        pages: row.pages as StudioDoc['pages'],
+        savedAt: parseIsoMs(row.updated_at) || Date.now(),
+      };
+    }
 
     return {
       status: 'ok',
+      serverUpdatedAt,
       doc: {
         ...fallbackDoc,
         templateId: d?.template_id ? String(d.template_id) : fallbackDoc.templateId,
@@ -342,6 +433,7 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<Ad
         backOffsetY: typeof d?.back_offset_y === 'number' ? d.back_offset_y : fallbackDoc.backOffsetY,
         palette: Array.isArray(d?.palette) ? (d.palette as string[]) : fallbackDoc.palette,
         pages: Array.isArray(d?.pages) && d.pages.length > 0 ? (d.pages as StudioDoc['pages']) : fallbackDoc.pages,
+        designSnapshots,
         customTemplates: Array.isArray(d?.custom_templates)
           ? (d.custom_templates as StudioDoc['customTemplates'])
           : fallbackDoc.customTemplates,
@@ -371,23 +463,33 @@ export async function fetchAdminDocFromCloud(fallbackDoc: StudioDoc): Promise<Ad
 
 /**
  * 관리자 문서를 Supabase 4개 테이블에 완전 동기화:
- * 1) 무거운 base64 이미지는 Storage 버킷(`bulletin-assets`)으로 자동 업로드해 URL만 저장
- * 2) 로컬에서 삭제된 bulletin_rotations / bulletin_issues 행을 DB에서도 DELETE 처리
- * 3) bulletin_issues는 고유 `id` 기준으로 upsert해 날짜/slug 변경 시 중복 행 방지
+ * 1) 다기기 충돌 감지: 서버의 최신 updated_at이 내 기준 시각보다 최신이면 덮어쓰기 중단 (force=true 시 강제 저장)
+ * 2) 무거운 base64 이미지는 Storage 버킷(`bulletin-assets`)으로 자동 업로드해 URL만 저장
+ * 3) 로컬에서 삭제된 bulletin_rotations / bulletin_issues 행을 DB에서도 DELETE 처리
+ * 4) bulletin_designs에 현재 활성 디자인('active') + 발행 주보가 참조하는 시즌 스냅샷 함께 보관
  */
 export async function syncAdminDocToCloud(
   rawDoc: StudioDoc,
-): Promise<{ ok: boolean; error?: string; offloadedDoc?: StudioDoc }> {
+  opts?: { expectedServerMs?: number; force?: boolean },
+): Promise<CloudSyncResult> {
   if (!supabase) return { ok: false };
   const session = await getAdminSession();
   if (!session) return { ok: false, error: '관리자 로그인이 필요합니다.' };
 
   try {
+    // 0) Optimistic concurrency check against concurrent edits from another device
+    if (!opts?.force && opts?.expectedServerMs && opts.expectedServerMs > 0) {
+      const remoteLatest = await fetchCloudLatestTimestampMs();
+      if (remoteLatest !== null && remoteLatest > opts.expectedServerMs + 1500) {
+        return { ok: false, conflict: true, serverUpdatedAt: remoteLatest };
+      }
+    }
+
     // 1) Offload any heavy base64 images to Supabase Storage first
     const { doc, changed: imagesOffloaded } = await offloadDocImagesToStorage(rawDoc);
     const nowIso = new Date().toISOString();
 
-    // 2) Delete orphaned bulletin_rotations & bulletin_issues BEFORE upserting (prevents deleted items from resurrecting & clears stale unique slugs/titles)
+    // 2) Delete orphaned bulletin_rotations & bulletin_issues BEFORE upserting
     const [existingRotsRes, existingBulsRes] = await Promise.all([
       supabase.from(TABLES.rotations).select('id'),
       supabase.from(TABLES.issues).select('id'),
@@ -412,28 +514,54 @@ export async function syncAdminDocToCloud(
       if (delBul.error) return { ok: false, error: delBul.error.message };
     }
 
-    // 3) Upsert all 4 tables (bulletin_issues keyed by immutable `id`, never duplicating on slug/date change)
+    // 3) Upsert all 4 tables (including seasonal design snapshots referenced by published bulletins)
     const churchUpsert = supabase.from(TABLES.church).upsert({
       id: 'default',
       data: doc.church,
       updated_at: nowIso,
     });
 
-    const designUpsert = supabase.from(TABLES.designs).upsert({
-      id: 'active',
-      name: doc.title || '현재 주보 디자인',
-      template_id: doc.templateId,
-      is_active: true,
-      layout_type: doc.format,
-      fold_widths: doc.foldWidths,
-      safe_margin_mm: doc.safeMargin,
-      back_offset_x: doc.backOffsetX,
-      back_offset_y: doc.backOffsetY,
-      palette: doc.palette,
-      pages: doc.pages,
-      custom_templates: doc.customTemplates ?? [],
-      updated_at: nowIso,
-    });
+    const referencedDesignIds = new Set(
+      doc.bulletins.map((b) => b.designId).filter((id): id is string => Boolean(id && id !== 'active')),
+    );
+    const designRows: Array<Record<string, unknown>> = [
+      {
+        id: 'active',
+        name: doc.title || '현재 주보 디자인',
+        template_id: doc.templateId,
+        is_active: true,
+        layout_type: doc.format,
+        fold_widths: doc.foldWidths,
+        safe_margin_mm: doc.safeMargin,
+        back_offset_x: doc.backOffsetX,
+        back_offset_y: doc.backOffsetY,
+        palette: doc.palette,
+        pages: doc.pages,
+        custom_templates: doc.customTemplates ?? [],
+        updated_at: nowIso,
+      },
+    ];
+    for (const snapId of referencedDesignIds) {
+      const snap = doc.designSnapshots?.[snapId];
+      if (!snap) continue;
+      designRows.push({
+        id: snap.id,
+        name: snap.name,
+        template_id: snap.templateId,
+        is_active: false,
+        layout_type: snap.format,
+        fold_widths: snap.foldWidths,
+        safe_margin_mm: snap.safeMargin,
+        back_offset_x: snap.backOffsetX,
+        back_offset_y: snap.backOffsetY,
+        palette: snap.palette,
+        pages: snap.pages,
+        custom_templates: [],
+        updated_at: new Date(snap.savedAt || Date.now()).toISOString(),
+      });
+    }
+
+    const designUpsert = supabase.from(TABLES.designs).upsert(designRows, { onConflict: 'id' });
 
     const rotRows = doc.rotations.map((r, idx) => ({
       id: r.id,
@@ -455,7 +583,7 @@ export async function syncAdminDocToCloud(
       service_date: b.date || new Date().toISOString().slice(0, 10),
       issue_no: b.issue,
       status: b.status,
-      design_id: 'active',
+      design_id: b.designId || 'active',
       content: {
         sermon: b.sermon,
         services: b.services,
@@ -466,7 +594,7 @@ export async function syncAdminDocToCloud(
       },
       vars: b.vars || {},
       published_at: b.status === 'published' ? new Date(b.publishedAt || Date.now()).toISOString() : null,
-      updated_at: new Date(b.updatedAt || Date.now()).toISOString(),
+      updated_at: nowIso,
     }));
 
     const bulUpsert = bulletinRows.length
@@ -476,7 +604,11 @@ export async function syncAdminDocToCloud(
     const [r1, r2, r3, r4] = await Promise.all([churchUpsert, designUpsert, rotUpsert, bulUpsert]);
     const err = r1.error || r2.error || r3.error || r4.error;
     if (err) return { ok: false, error: err.message };
-    return { ok: true, offloadedDoc: imagesOffloaded ? doc : undefined };
+    return {
+      ok: true,
+      serverUpdatedAt: Date.parse(nowIso),
+      offloadedDoc: imagesOffloaded ? doc : undefined,
+    };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '클라우드 저장 오류' };
   }

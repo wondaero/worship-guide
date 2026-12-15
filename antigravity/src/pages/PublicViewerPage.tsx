@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { buildShareUrl, type AppRoute } from '../router';
-import { composeBulletinData, formatKoreanDate, sortBulletinsDesc } from '../store';
+import { composeBulletinData, formatKoreanDate, loadDoc, sortBulletinsDesc } from '../store';
 import {
   fetchPublicBulletinFromCloud,
   isSupabaseConfigured,
@@ -11,12 +11,42 @@ import { resolveBulletinDataVars } from '../vars';
 
 interface PublicViewerPageProps {
   slug?: string;
-  localDoc: StudioDoc;
+  localDoc?: StudioDoc;
   onNavigate: (route: AppRoute, replace?: boolean) => void;
 }
 
-export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPageProps) {
+function renderVisionEmphasis(text: string, accent: string) {
+  if (!text.includes('**')) return text;
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} style={{ color: accent }}>
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return part;
+  });
+}
+
+function normalizeTelHref(phone: string): string {
+  const digits = phone.replace(/[^0-9+]/g, '');
+  return digits ? `tel:${digits}` : '';
+}
+
+function normalizeHttpUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return `https://${trimmed}`;
+}
+
+export function PublicViewerPage({ slug, localDoc: propLocalDoc, onNavigate }: PublicViewerPageProps) {
   const [cloudResult, setCloudResult] = useState<PublicBulletinFetchResult | null>(null);
+  const [fallbackDoc, setFallbackDoc] = useState<StudioDoc | null>(() =>
+    propLocalDoc ?? (isSupabaseConfigured ? null : loadDoc()),
+  );
   const [loadingCloud, setLoadingCloud] = useState(isSupabaseConfigured);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [toast, setToast] = useState('');
@@ -25,6 +55,18 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
     setToast(msg);
     window.setTimeout(() => setToast(''), 2400);
   };
+
+  // Lazy-load demo doc only in non-Supabase local preview mode when localStorage is empty
+  useEffect(() => {
+    if (isSupabaseConfigured || propLocalDoc || fallbackDoc) return;
+    let alive = true;
+    void import('../templates').then((m) => {
+      if (alive) setFallbackDoc(m.createInitialDoc('olive-classic'));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [propLocalDoc, fallbackDoc]);
 
   useEffect(() => {
     if (!isSupabaseConfigured) {
@@ -44,6 +86,7 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
   }, [slug, reloadNonce]);
 
   // Only fall back to localDoc when Supabase is NOT configured (local preview / static demo)
+  const localDoc = propLocalDoc ?? fallbackDoc;
   const viewData = useMemo(() => {
     if (isSupabaseConfigured) {
       if (cloudResult?.status !== 'ok') return null;
@@ -57,6 +100,7 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
         palette: payload.palette,
       };
     }
+    if (!localDoc) return null;
 
     const sortedAll = sortBulletinsDesc(localDoc.bulletins);
     const published = sortedAll.filter((b) => b.status === 'published');
@@ -78,14 +122,17 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
     };
   }, [cloudResult, localDoc, slug]);
 
-  // Keep URL canonicalized to /view/YYYYMMDD when entering /view without slug
+  // Keep URL canonicalized to /view/YYYYMMDD and sync page title
   useEffect(() => {
     if (!loadingCloud && !slug && viewData?.bulletin?.slug) {
       onNavigate({ page: 'viewer', slug: viewData.bulletin.slug }, true);
     }
-  }, [loadingCloud, slug, viewData?.bulletin?.slug, onNavigate]);
+    if (viewData?.data) {
+      document.title = `${viewData.data.churchName} 주보 — ${formatKoreanDate(viewData.data.date)}`;
+    }
+  }, [loadingCloud, slug, viewData?.bulletin?.slug, viewData?.data, onNavigate]);
 
-  if (loadingCloud) {
+  if (loadingCloud || (!isSupabaseConfigured && !viewData)) {
     return (
       <div className="pv-shell" style={{ background: '#fbfaf6' }}>
         <div className="pv-loading">주보를 불러오는 중입니다…</div>
@@ -431,17 +478,81 @@ export function PublicViewerPage({ slug, localDoc, onNavigate }: PublicViewerPag
           </section>
         )}
 
+        {/* Church Vision (Collapsible) */}
+        {(data.vision?.intro || (data.vision?.goals?.length ?? 0) > 0) && (
+          <section className="pv-section">
+            <details className="pv-vision-details">
+              <summary style={{ color: accent }}>교회 비전 보기</summary>
+              <div className="pv-vision-body">
+                {data.vision.heading && <strong className="pv-vision-head">{data.vision.heading}</strong>}
+                {data.vision.intro && <p className="pv-vision-intro">{data.vision.intro}</p>}
+                {data.vision.goals.length > 0 && (
+                  <ol className="pv-vision-goals">
+                    {data.vision.goals.map((g, idx) => (
+                      <li key={idx}>
+                        <span className="pv-num" style={{ background: idx % 2 === 1 ? accent2 : accent }}>
+                          {idx + 1}
+                        </span>
+                        <span>{renderVisionEmphasis(g, accent)}</span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+            </details>
+          </section>
+        )}
+
+        {/* Staff Contacts (Tap to Call) */}
+        {data.staff.length > 0 && (
+          <section className="pv-section">
+            <h2 style={{ color: accent }}>교역자 연락처</h2>
+            <div className="pv-staff-list">
+              {data.staff.map((st) => {
+                const telHref = normalizeTelHref(st.phone);
+                return (
+                  <div key={st.id} className="pv-staff-row">
+                    <div>
+                      <span className="pv-staff-role" style={{ background: accent }}>
+                        {st.role}
+                      </span>
+                      <strong>{st.name}</strong>
+                      <span className="pv-staff-phone">{st.phone}</span>
+                    </div>
+                    {telHref && (
+                      <a href={telHref} className="pv-copy-mini pv-call-btn">
+                        전화
+                      </a>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Church Footer */}
         <footer className="pv-footer">
           <strong>{data.churchName}</strong>
           <p>{data.address}</p>
           <p>
-            {data.website} · {data.fax}
+            {data.website}
+            {data.fax ? ` · ${data.fax}` : ''}
           </p>
           <div className="pv-footer-links">
             <button type="button" onClick={handleShare}>
               이 주보 공유하기
             </button>
+            {normalizeHttpUrl(data.youtubeUrl) && (
+              <a
+                href={normalizeHttpUrl(data.youtubeUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pv-footer-ext"
+              >
+                유튜브 채널
+              </a>
+            )}
             <button type="button" onClick={() => onNavigate({ page: 'admin' })}>
               관리자 스튜디오
             </button>

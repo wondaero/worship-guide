@@ -11,7 +11,7 @@ import type {
   WeeklyBulletin,
 } from '../types';
 
-export type WeeklyTab = 'basic' | 'order' | 'news' | 'serve' | 'essay' | 'pins' | 'church';
+export type WeeklyTab = 'basic' | 'order' | 'news' | 'serve' | 'essay' | 'pins';
 
 const TABS: [WeeklyTab, string][] = [
   ['basic', '설교·표지'],
@@ -20,7 +20,6 @@ const TABS: [WeeklyTab, string][] = [
   ['serve', '로테이션·섬김'],
   ['essay', '말씀에세이'],
   ['pins', '★ 자유문구'],
-  ['church', '교회정보'],
 ];
 
 interface WeeklyQuickEditorProps {
@@ -44,6 +43,8 @@ interface WeeklyQuickEditorProps {
   onSelectBulletin: (id: string) => void;
   onCreateNextWeek: () => void;
   onDeleteBulletin: (id: string) => void;
+  onTogglePublish: (bulletinId: string) => void;
+  onCopyShareUrl: (slug: string) => void;
   onSwitchToDesign: () => void;
 }
 
@@ -68,6 +69,8 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
   onSelectBulletin,
   onCreateNextWeek,
   onDeleteBulletin,
+  onTogglePublish,
+  onCopyShareUrl,
   onSwitchToDesign,
 }: WeeklyQuickEditorProps) {
   const [pinsOnly, setPinsOnly] = useState(false);
@@ -79,6 +82,8 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
   };
 
   const sortedBulletins = sortBulletinsDesc(bulletins);
+  const currentBulletin = bulletins.find((b) => b.id === activeBulletinId) ?? sortedBulletins[0];
+  const isPublished = currentBulletin?.status === 'published';
 
   // Sort free-form canvas texts left->right by fold column, then top->bottom
   const textEls = page.elements.filter((e): e is StudioEl => e.type === 'text' && !e.hidden);
@@ -96,10 +101,15 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
       {/* Weekly Issue Switcher & Next-Week Creator */}
       <div className="wk-top">
         <div className="wk-top-row">
-          <div className="wk-badge-lock">디자인 잠금 · 주보 {bulletins.length}주 보관 중</div>
-          <button type="button" className="wk-design-link" onClick={onSwitchToDesign}>
-            시즌 디자인 수정 →
-          </button>
+          <div className="wk-badge-lock">주보 {bulletins.length}주 보관 중</div>
+          <div className="wk-top-links">
+            <button type="button" className="wk-design-link" onClick={onOpenDataPage}>
+              고정정보·로테이션
+            </button>
+            <button type="button" className="wk-design-link" onClick={onSwitchToDesign}>
+              디자인 수정 →
+            </button>
+          </div>
         </div>
 
         <div className="wk-issue-bar">
@@ -111,6 +121,7 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
           >
             {sortedBulletins.map((b) => (
               <option key={b.id} value={b.id}>
+                {b.status === 'published' ? '● ' : '○ '}
                 {formatKoreanDate(b.date)} ({b.issue}) · {b.sermon.title.slice(0, 14)}
               </option>
             ))}
@@ -134,6 +145,27 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
             </button>
           )}
         </div>
+
+        {currentBulletin && (
+          <div className="wk-pub-bar">
+            <button
+              type="button"
+              className={`wk-pub-pill${isPublished ? ' published' : ''}`}
+              onClick={() => onTogglePublish(currentBulletin.id)}
+              title={isPublished ? '클릭하면 임시저장(비공개)으로 전환됩니다' : '클릭하면 교인용 뷰어에 공개(발행)됩니다'}
+            >
+              {isPublished ? '● 교인 공개 중' : '○ 임시저장 · 발행하기'}
+            </button>
+            <button
+              type="button"
+              className="wk-share-mini"
+              onClick={() => onCopyShareUrl(currentBulletin.slug)}
+              title="교인 공유 링크 복사"
+            >
+              공유 링크 복사 (/view/{currentBulletin.slug})
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Fast Tabs */}
@@ -372,13 +404,34 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
                 />
               </div>
             ))}
-            <button
-              type="button"
-              className="btn-dashed"
-              onClick={() => patch((d) => d.news.push({ id: uid(), title: '새 소식', body: '', numbered: true }))}
-            >
-              + 교회소식 묶음 추가
-            </button>
+            <div className="inline-row">
+              <button
+                type="button"
+                className="btn-dashed"
+                style={{ flex: 1 }}
+                onClick={() => patch((d) => d.news.push({ id: uid(), title: '새 소식', body: '', numbered: true }))}
+              >
+                + 교회소식 묶음 추가
+              </button>
+              {!data.news.some((n) => n.body.includes('{{통장안내}}')) && (
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() =>
+                    patch((d) =>
+                      d.news.splice(Math.min(1, d.news.length), 0, {
+                        id: uid(),
+                        title: '통장 안내',
+                        body: '{{통장안내}}',
+                        numbered: false,
+                      }),
+                    )
+                  }
+                >
+                  + 통장 안내 블록
+                </button>
+              )}
+            </div>
           </div>
         )}
 
@@ -439,6 +492,7 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
 
             <div className="cd-card">
               <h3>다음주 섬김안내</h3>
+              <p className="cd-hint">담당자 칸은 엔터로 2줄 입력이 가능합니다 (예: 예배 ↵ 인도자).</p>
               <div className="cd-rows">
                 {data.serveNext.map((p, idx) => (
                   <div key={p.id} className="cd-row-item">
@@ -447,8 +501,10 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
                       value={p.a}
                       onChange={(e) => patch((d) => (d.serveNext[idx].a = e.target.value))}
                     />
-                    <input
-                      placeholder="담당"
+                    <textarea
+                      className="cd-mini-ta"
+                      rows={p.b.includes('\n') ? 2 : 1}
+                      placeholder="담당 (엔터 줄바꿈)"
                       value={p.b}
                       onChange={(e) => patch((d) => (d.serveNext[idx].b = e.target.value))}
                     />
@@ -473,7 +529,7 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
                 {data.cleaning.map((c, idx) => (
                   <div key={c.id} className="cd-row-item">
                     <input
-                      placeholder="구역"
+                      placeholder="구분"
                       value={c.a}
                       onChange={(e) => patch((d) => (d.cleaning[idx].a = e.target.value))}
                     />
@@ -502,7 +558,7 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
         {activeTab === 'essay' && (
           <div className="cd-form">
             <label className="cd-field">
-              <span>말씀 에세이 제목</span>
+              <span>말씀 에세이 제목 (비우면 본문만 표시)</span>
               <input
                 type="text"
                 value={data.message.title}
@@ -572,118 +628,6 @@ export const WeeklyQuickEditor = memo(function WeeklyQuickEditor({
                 );
               })
             )}
-          </div>
-        )}
-
-        {activeTab === 'church' && (
-          <div className="cd-stack">
-            <div className="cd-card">
-              <h3>교회 기본 정보</h3>
-              <div className="cd-grid-2">
-                <label className="cd-field">
-                  <span>교회명</span>
-                  <input value={data.churchName} onChange={(e) => patch((d) => (d.churchName = e.target.value))} />
-                </label>
-                <label className="cd-field">
-                  <span>교단</span>
-                  <input value={data.denomination} onChange={(e) => patch((d) => (d.denomination = e.target.value))} />
-                </label>
-              </div>
-              <label className="cd-field mt-8">
-                <span>주소</span>
-                <input value={data.address} onChange={(e) => patch((d) => (d.address = e.target.value))} />
-              </label>
-              <div className="cd-grid-2 mt-8">
-                <label className="cd-field">
-                  <span>홈페이지</span>
-                  <input value={data.website} onChange={(e) => patch((d) => (d.website = e.target.value))} />
-                </label>
-                <label className="cd-field">
-                  <span>모바일 주보 QR</span>
-                  <input value={data.publicUrl} onChange={(e) => patch((d) => (d.publicUrl = e.target.value))} />
-                </label>
-              </div>
-            </div>
-
-            <div className="cd-card">
-              <h3>예배 시간표</h3>
-              <div className="cd-rows">
-                {data.worshipTimes.map((w, idx) => (
-                  <div key={w.id} className="cd-row-item">
-                    <input
-                      placeholder="예배명"
-                      value={w.name}
-                      onChange={(e) => patch((d) => (d.worshipTimes[idx].name = e.target.value))}
-                    />
-                    <input
-                      placeholder="시간"
-                      value={w.time}
-                      onChange={(e) => patch((d) => (d.worshipTimes[idx].time = e.target.value))}
-                    />
-                    <input
-                      placeholder="장소"
-                      value={w.place}
-                      onChange={(e) => patch((d) => (d.worshipTimes[idx].place = e.target.value))}
-                    />
-                    <button
-                      type="button"
-                      className="btn-icon"
-                      onClick={() => patch((d) => d.worshipTimes.splice(idx, 1))}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="btn-sm mt-8"
-                onClick={() => patch((d) => d.worshipTimes.push({ id: uid(), name: '', time: '', place: '' }))}
-              >
-                + 시간 추가
-              </button>
-            </div>
-
-            <div className="cd-card">
-              <h3>헌금 계좌 안내</h3>
-              <div className="cd-rows">
-                {data.accounts.map((a, idx) => (
-                  <div key={a.id} className="cd-row-item">
-                    <input
-                      placeholder="용도"
-                      value={a.purpose}
-                      onChange={(e) => patch((d) => (d.accounts[idx].purpose = e.target.value))}
-                    />
-                    <input
-                      placeholder="은행"
-                      value={a.bank}
-                      onChange={(e) => patch((d) => (d.accounts[idx].bank = e.target.value))}
-                    />
-                    <input
-                      placeholder="계좌번호"
-                      value={a.number}
-                      onChange={(e) => patch((d) => (d.accounts[idx].number = e.target.value))}
-                    />
-                    <button
-                      type="button"
-                      className="btn-icon"
-                      onClick={() => patch((d) => d.accounts.splice(idx, 1))}
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <button
-                type="button"
-                className="btn-sm mt-8"
-                onClick={() =>
-                  patch((d) => d.accounts.push({ id: uid(), purpose: '', bank: '', number: '', holder: data.churchName }))
-                }
-              >
-                + 계좌 추가
-              </button>
-            </div>
           </div>
         )}
       </div>

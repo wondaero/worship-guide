@@ -5,7 +5,7 @@ import {
   idbLoadDoc,
   idbSaveDocWithImages,
 } from './idb';
-import type { BulletinData, BulletinStatus, ChurchInfoData, RotationGroup, StudioDoc, StudioEl, WeeklyBulletin } from './types';
+import type { BulletinData, BulletinStatus, ChurchInfoData, DesignSnapshot, RotationGroup, StudioDoc, StudioEl, WeeklyBulletin } from './types';
 import {
   advanceRotationsForNextWeek,
   createDefaultRotations,
@@ -344,6 +344,7 @@ export function extractWeeklyBulletin(
   opts?: {
     slug?: string;
     status?: BulletinStatus;
+    designId?: string;
     vars?: Record<string, string>;
     publishedAt?: number;
   },
@@ -354,6 +355,7 @@ export function extractWeeklyBulletin(
     date: d.date,
     issue: d.issue,
     status: opts?.status ?? 'published',
+    designId: opts?.designId ?? 'active',
     vars: opts?.vars ?? d.vars ?? {},
     sermon: d.sermon,
     services: d.services,
@@ -363,6 +365,50 @@ export function extractWeeklyBulletin(
     message: d.message,
     publishedAt: opts?.publishedAt,
     updatedAt,
+  };
+}
+
+/**
+ * 현재 활성 디자인을 결정적 해시 ID(`d-xxxxxxxx`)로 스냅샷 생성.
+ * 같은 시즌 디자인으로 여러 주를 발행하면 동일한 ID를 재사용해 DB 용량 중복을 방지한다.
+ */
+export function createDesignSnapshot(doc: StudioDoc, labelDate?: string): DesignSnapshot {
+  const sig = JSON.stringify({
+    templateId: doc.templateId,
+    format: doc.format,
+    foldWidths: doc.foldWidths,
+    safeMargin: doc.safeMargin,
+    palette: doc.palette,
+    pages: doc.pages,
+  });
+  let h = 2166136261;
+  for (let i = 0; i < sig.length; i += 1) {
+    h ^= sig.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const hashHex = (h >>> 0).toString(16).padStart(8, '0');
+  const id = `d-${hashHex}`;
+  const existing = doc.designSnapshots?.[id];
+  if (existing) {
+    return {
+      ...existing,
+      backOffsetX: doc.backOffsetX,
+      backOffsetY: doc.backOffsetY,
+    };
+  }
+  const seasonLabel = labelDate ? `${labelDate.slice(0, 7)} 시즌 디자인` : '시즌 디자인';
+  return {
+    id,
+    name: seasonLabel,
+    templateId: doc.templateId,
+    format: doc.format,
+    foldWidths: [...doc.foldWidths] as [number, number, number],
+    safeMargin: doc.safeMargin,
+    backOffsetX: doc.backOffsetX,
+    backOffsetY: doc.backOffsetY,
+    palette: [...doc.palette],
+    pages: structuredClone(doc.pages),
+    savedAt: Date.now(),
   };
 }
 
@@ -407,6 +453,7 @@ export function buildNextWeeklyBulletin(
   copy.date = nextDate;
   copy.issue = nextIssue;
   copy.status = 'draft';
+  copy.designId = 'active';
   copy.publishedAt = undefined;
   copy.vars = snapshotVars;
   copy.services.forEach((sv) => {
@@ -456,6 +503,20 @@ export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
   backfillBindings(parsed.pages);
   const customTemplates = Array.isArray(parsed.customTemplates) ? parsed.customTemplates : [];
   for (const ct of customTemplates) backfillBindings(ct.pages);
+  const rawSnapshots =
+    parsed.designSnapshots && typeof parsed.designSnapshots === 'object' && !Array.isArray(parsed.designSnapshots)
+      ? parsed.designSnapshots
+      : undefined;
+  const designSnapshots: Record<string, DesignSnapshot> | undefined = rawSnapshots
+    ? Object.fromEntries(
+        Object.entries(rawSnapshots)
+          .filter(([, s]) => Boolean(s && typeof s === 'object' && Array.isArray(s.pages)))
+          .map(([k, s]) => {
+            backfillBindings(s.pages);
+            return [k, s];
+          }),
+      )
+    : undefined;
 
   const fallbackData = parsed.data ?? defaultBulletinData();
   const church: ChurchInfoData = parsed.church ?? extractChurchInfo(fallbackData);
@@ -497,7 +558,7 @@ export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
     activeBulletinId = first.id;
   }
 
-  // Ensure every bulletin has a unique YYYYMMDD slug, status, and vars snapshot
+  // Ensure every bulletin has a unique YYYYMMDD slug, status, designId, and vars snapshot
   const usedSlugs: string[] = [];
   const bulletins: WeeklyBulletin[] = rawBulletins.map((b) => {
     const candidate = b.slug && !usedSlugs.includes(b.slug) ? b.slug : formatSlugFromDate(b.date, usedSlugs);
@@ -507,6 +568,7 @@ export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
       ...b,
       slug: candidate,
       status: b.status === 'draft' ? 'draft' : 'published',
+      designId: b.designId || 'active',
       vars: hasVars ? b.vars : { ...defaultVars },
     };
   });
@@ -532,6 +594,7 @@ export function normalizeStudioDoc(raw: unknown): StudioDoc | null {
     data,
     uploads: Array.isArray(parsed.uploads) ? parsed.uploads : [],
     customTemplates,
+    designSnapshots: designSnapshots && Object.keys(designSnapshots).length > 0 ? designSnapshots : undefined,
     updatedAt: parsed.updatedAt || Date.now(),
   };
 }

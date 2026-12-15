@@ -47,8 +47,8 @@ export function parseRoute(rawPath?: string): AppRoute {
   }
   if (path === '/admin') return { page: 'admin' };
 
-  // Default root opens weekly bulletin studio (/admin)
-  return { page: 'admin' };
+  // Default root opens public church member viewer (/view)
+  return { page: 'viewer' };
 }
 
 export function buildPath(route: AppRoute): string {

@@ -2,7 +2,40 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/view/:slug",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(kakaotalk-scrap|kakaostory|facebookexternalhit|facebot|slackbot|telegrambot|twitterbot|discordbot|line|naver|yeti|daum|whatsapp).*"
+        }
+      ],
+      "destination": "/api/og?slug=:slug"
+    },
+    {
+      "source": "/view",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(kakaotalk-scrap|kakaostory|facebookexternalhit|facebot|slackbot|telegrambot|twitterbot|discordbot|line|naver|yeti|daum|whatsapp).*"
+        }
+      ],
+      "destination": "/api/og"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(kakaotalk-scrap|kakaostory|facebookexternalhit|facebot|slackbot|telegrambot|twitterbot|discordbot|line|naver|yeti|daum|whatsapp).*"
+        }
+      ],
+      "destination": "/api/og"
+    },
+    {
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ],

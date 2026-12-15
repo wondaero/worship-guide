@@ -500,6 +500,14 @@ export function DataManagementPage({
                     <input value={church.yearLead} onChange={(e) => onChangeChurch({ ...church, yearLead: e.target.value })} />
                   </label>
                 </div>
+                <label className="cd-field">
+                  <span>유튜브 채널 링크 (교인 뷰어 · 표지 QR 연동)</span>
+                  <input
+                    value={church.youtubeUrl}
+                    placeholder="https://youtube.com/@..."
+                    onChange={(e) => onChangeChurch({ ...church, youtubeUrl: e.target.value })}
+                  />
+                </label>
               </div>
             </section>
 
@@ -564,12 +572,17 @@ export function DataManagementPage({
 
             <section className="cd-card">
               <h3>예배 시간 안내</h3>
+              <p className="cd-hint">
+                예배명은 엔터로 2줄 입력이 가능하며, <strong>장소 칸을 비우면</strong> 시간 문구가 2칸 병합되어 넓게 표시됩니다.
+              </p>
               <div className="cd-rows">
                 {church.worshipTimes.map((wt) => (
                   <div key={wt.id} className="cd-row-item">
-                    <input
+                    <textarea
+                      className="cd-mini-ta"
+                      rows={wt.name.includes('\n') ? 2 : 1}
                       value={wt.name}
-                      placeholder="예배명"
+                      placeholder="예배명 (엔터 줄바꿈)"
                       onChange={(e) =>
                         onChangeChurch({
                           ...church,
@@ -581,7 +594,7 @@ export function DataManagementPage({
                     />
                     <input
                       value={wt.time}
-                      placeholder="시간"
+                      placeholder="시간 또는 안내 문구"
                       onChange={(e) =>
                         onChangeChurch({
                           ...church,
@@ -593,7 +606,7 @@ export function DataManagementPage({
                     />
                     <input
                       value={wt.place}
-                      placeholder="장소"
+                      placeholder="장소 (비우면 병합)"
                       onChange={(e) =>
                         onChangeChurch({
                           ...church,
@@ -634,6 +647,9 @@ export function DataManagementPage({
 
             <section className="cd-card">
               <h3>헌금 계좌 안내</h3>
+              <p className="cd-hint">
+                교회소식 본문에 <code>{'{{통장안내}}'}</code>를 넣으면 아래 계좌 표가 주보에 자동 삽입됩니다.
+              </p>
               <div className="cd-rows">
                 {church.accounts.map((ac) => (
                   <div key={ac.id} className="cd-row-item">
@@ -706,6 +722,84 @@ export function DataManagementPage({
                 >
                   + 계좌 추가
                 </button>
+              </div>
+            </section>
+
+            <section className="cd-card dp-vision-card">
+              <h3>교회 비전 · 목표 (안쪽 왼쪽)</h3>
+              <p className="cd-hint">
+                목표 문장에서 <strong>**핵심단어**</strong>처럼 별표 두 개로 감싸면 인쇄 주보에서 손글씨체로 강조됩니다.
+              </p>
+              <div className="cd-form">
+                <label className="cd-field">
+                  <span>상단 박스 제목</span>
+                  <input
+                    value={church.vision.heading}
+                    onChange={(e) =>
+                      onChangeChurch({ ...church, vision: { ...church.vision, heading: e.target.value } })
+                    }
+                  />
+                </label>
+                <label className="cd-field">
+                  <span>비전 선언문</span>
+                  <textarea
+                    rows={3}
+                    value={church.vision.intro}
+                    onChange={(e) =>
+                      onChangeChurch({ ...church, vision: { ...church.vision, intro: e.target.value } })
+                    }
+                  />
+                </label>
+                <div className="cd-rows">
+                  {church.vision.goals.map((g, idx) => (
+                    <div key={idx} className="cd-row-item">
+                      <span className="rot-idx">{idx + 1}</span>
+                      <input
+                        value={g}
+                        placeholder="예: 우리 교회는 **예배**하기를 소원합니다."
+                        onChange={(e) =>
+                          onChangeChurch({
+                            ...church,
+                            vision: {
+                              ...church.vision,
+                              goals: church.vision.goals.map((x, i) => (i === idx ? e.target.value : x)),
+                            },
+                          })
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn-icon"
+                        onClick={() =>
+                          onChangeChurch({
+                            ...church,
+                            vision: {
+                              ...church.vision,
+                              goals: church.vision.goals.filter((_, i) => i !== idx),
+                            },
+                          })
+                        }
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn-dashed"
+                    onClick={() =>
+                      onChangeChurch({
+                        ...church,
+                        vision: {
+                          ...church.vision,
+                          goals: [...church.vision.goals, ''],
+                        },
+                      })
+                    }
+                  >
+                    + 비전 목표 추가
+                  </button>
+                </div>
               </div>
             </section>
           </div>

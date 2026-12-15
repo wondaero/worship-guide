@@ -4,11 +4,12 @@ import type { Session } from '@supabase/supabase-js';
 import { UiIcon } from './icons';
 import { getStorageSummary, isRenderableImage } from './idb';
 import { clearFitCache, ensureFontsForList, recordInteractionCost } from './perf';
-import { useAppRoute } from './router';
+import { buildShareUrl, useAppRoute } from './router';
 import {
   buildNextWeeklyBulletin,
   cloneWithNewIds,
   composeBulletinData,
+  createDesignSnapshot,
   createEl,
   extractChurchInfo,
   extractWeeklyBulletin,
@@ -47,7 +48,6 @@ import type {
   UploadedAsset,
 } from './types';
 import { formatSlugFromDate, renameRotationVarInDoc, snapshotRotationVars } from './vars';
-import { ContentDrawer } from './components/ContentDrawer';
 import { ElementNode } from './components/ElementNode';
 import { LeftStudioPanel, type LeftTab } from './components/LeftStudioPanel';
 import { RightInspector } from './components/RightInspector';
@@ -104,7 +104,7 @@ function restoreRotationsForBulletin(
   });
 }
 
-/** Keep church, active bulletin (with slug/status/vars preserved), and projected data cleanly in sync */
+/** Keep church, active bulletin (with slug/status/designId/vars preserved), and projected data cleanly in sync */
 function syncDocData(doc: StudioDoc, nextData: BulletinData): StudioDoc {
   const church = extractChurchInfo(nextData);
   const now = Date.now();
@@ -122,6 +122,7 @@ function syncDocData(doc: StudioDoc, nextData: BulletinData): StudioDoc {
   const updatedBulletin = extractWeeklyBulletin(nextData, activeId, now, {
     slug: nextSlug,
     status: prevBulletin?.status ?? 'published',
+    designId: prevBulletin?.designId ?? 'active',
     vars: prevBulletin?.vars ?? nextData.vars ?? snapshotRotationVars(doc.rotations),
     publishedAt: prevBulletin?.publishedAt,
   });
@@ -147,6 +148,7 @@ export default function App() {
   const [cloudStatus, setCloudStatus] = useState<'local' | 'syncing' | 'synced' | 'error'>(
     isSupabaseConfigured ? 'syncing' : 'local',
   );
+  const [cloudConflict, setCloudConflict] = useState<{ serverUpdatedAt: number } | null>(null);
   const [mobilePane, setMobilePane] = useState<MobilePane>('panel');
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [weeklyTab, setWeeklyTab] = useState<WeeklyTab>('basic');
@@ -159,11 +161,14 @@ export default function App() {
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [zoom, setZoom] = useState<number | null>(null);
   const [fitMap, setFitMap] = useState<Record<string, FitStatus>>({});
-  const [showContentDrawer, setShowContentDrawer] = useState(false);
   const [pendingTemplate, setPendingTemplate] = useState<PendingTemplateConfirm | null>(null);
   const [pendingNextWeek, setPendingNextWeek] = useState<PendingNextWeekConfirm | null>(null);
   const [pendingDeleteBulletin, setPendingDeleteBulletin] = useState<PendingDeleteBulletinConfirm | null>(null);
   const [isPrinting, setIsPrinting] = useState(false);
+  const [printOverride, setPrintOverride] = useState<{
+    pages: StudioDoc['pages'];
+    offset?: { x: number; y: number };
+  } | null>(null);
   const [storageLabel, setStorageLabel] = useState('저장됨');
   const [saveErr, setSaveErr] = useState('');
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -174,6 +179,9 @@ export default function App() {
   const futureRef = useRef<StudioDoc[]>([]);
   const lastCoalesceRef = useRef({ key: '', time: 0 });
   const cloudSyncTimerRef = useRef<number | null>(null);
+  const cloudBaselineMsRef = useRef<number>(0);
+  const cloudConflictRef = useRef(false);
+  cloudConflictRef.current = cloudConflict !== null;
   const toastTimerRef = useRef<number | null>(null);
   const clipboardRef = useRef<StudioEl[]>([]);
   const docRef = useRef(doc);
@@ -221,6 +229,8 @@ export default function App() {
   useEffect(() => {
     if (!isSupabaseConfigured || !adminSession) {
       cloudHydratedRef.current = false;
+      cloudBaselineMsRef.current = 0;
+      setCloudConflict(null);
       return;
     }
     let alive = true;
@@ -230,6 +240,8 @@ export default function App() {
       if (!alive) return;
       if (res.status === 'ok') {
         cloudHydratedRef.current = true;
+        cloudBaselineMsRef.current = res.serverUpdatedAt;
+        setCloudConflict(null);
         docRef.current = res.doc;
         setDoc(res.doc);
         scheduleSaveDoc(res.doc, setSaveErr);
@@ -244,10 +256,11 @@ export default function App() {
         return;
       }
       // Confirmed empty DB (0 rows, 0 query errors): seed initial doc once
-      const seeded = await syncAdminDocToCloud(docRef.current);
+      const seeded = await syncAdminDocToCloud(docRef.current, { force: true });
       if (!alive) return;
       if (seeded.ok) {
         cloudHydratedRef.current = true;
+        cloudBaselineMsRef.current = seeded.serverUpdatedAt ?? Date.now();
         if (seeded.offloadedDoc) {
           docRef.current = seeded.offloadedDoc;
           setDoc(seeded.offloadedDoc);
@@ -307,13 +320,66 @@ export default function App() {
     return () => document.fonts?.removeEventListener?.('loadingdone', onFontsLoaded);
   }, []);
 
-  const runCloudSyncNow = useCallback((target: StudioDoc) => {
-    if (!isSupabaseConfigured || !adminSessionRef.current || !cloudHydratedRef.current) return;
+  const notify = useCallback((msg: string, action?: { label: string; onAction: () => void }) => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    setToast({ message: msg, actionLabel: action?.label, onAction: action?.onAction });
+    toastTimerRef.current = window.setTimeout(
+      () => {
+        toastTimerRef.current = null;
+        setToast(null);
+      },
+      action ? 6500 : 2400,
+    );
+  }, []);
+
+  const reloadFromCloud = useCallback(async () => {
+    if (!isSupabaseConfigured || !adminSessionRef.current) return;
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = null;
+    }
     setCloudStatus('syncing');
-    void syncAdminDocToCloud(target).then((res) => {
+    const res = await fetchAdminDocFromCloud(docRef.current);
+    if (res.status === 'ok') {
+      cloudHydratedRef.current = true;
+      cloudBaselineMsRef.current = res.serverUpdatedAt;
+      setCloudConflict(null);
+      docRef.current = res.doc;
+      setDoc(res.doc);
+      scheduleSaveDoc(res.doc, setSaveErr);
+      setCloudStatus('synced');
+      setSaveErr((cur) => (cur.startsWith('클라우드') ? '' : cur));
+      notify('서버의 최신 주보 데이터를 불러왔습니다.');
+      return;
+    }
+    if (res.status === 'empty') {
+      cloudHydratedRef.current = true;
+      cloudBaselineMsRef.current = res.serverUpdatedAt;
+      setCloudConflict(null);
+      setCloudStatus('synced');
+      notify('서버에 아직 저장된 주보가 없습니다.');
+      return;
+    }
+    setCloudStatus('error');
+    setSaveErr(`클라우드 새로고침 오류: ${res.error}`);
+  }, [notify]);
+
+  const runCloudSyncNow = useCallback((target: StudioDoc, force = false) => {
+    if (!isSupabaseConfigured || !adminSessionRef.current || !cloudHydratedRef.current) return;
+    if (!force && cloudConflictRef.current) return;
+    setCloudStatus('syncing');
+    void syncAdminDocToCloud(target, { expectedServerMs: cloudBaselineMsRef.current, force }).then((res) => {
+      if (res.conflict) {
+        setCloudStatus('error');
+        setCloudConflict({ serverUpdatedAt: res.serverUpdatedAt || Date.now() });
+        setSaveErr('다른 기기에서 더 최신 주보가 저장되어 자동 동기화를 중단했습니다.');
+        return;
+      }
       setCloudStatus(res.ok ? 'synced' : 'error');
       if (res.ok) {
-        setSaveErr((cur) => (cur.startsWith('클라우드') ? '' : cur));
+        if (res.serverUpdatedAt) cloudBaselineMsRef.current = res.serverUpdatedAt;
+        setCloudConflict(null);
+        setSaveErr((cur) => (cur.startsWith('클라우드') || cur.startsWith('다른 기기') ? '' : cur));
         if (res.offloadedDoc && docRef.current.updatedAt === target.updatedAt) {
           docRef.current = res.offloadedDoc;
           setDoc(res.offloadedDoc);
@@ -332,7 +398,7 @@ export default function App() {
       if (cloudSyncTimerRef.current !== null) {
         window.clearTimeout(cloudSyncTimerRef.current);
         cloudSyncTimerRef.current = null;
-        runCloudSyncNow(docRef.current);
+        if (!cloudConflictRef.current) runCloudSyncNow(docRef.current);
       }
     };
     const onVis = () => {
@@ -342,6 +408,7 @@ export default function App() {
     window.addEventListener('pagehide', flushAll);
     document.addEventListener('visibilitychange', onVis);
     return () => {
+      flushAll();
       window.removeEventListener('beforeunload', flushAll);
       window.removeEventListener('pagehide', flushAll);
       document.removeEventListener('visibilitychange', onVis);
@@ -350,7 +417,10 @@ export default function App() {
 
   useEffect(() => {
     const onBeforePrint = () => flushSync(() => setIsPrinting(true));
-    const onAfterPrint = () => setIsPrinting(false);
+    const onAfterPrint = () => {
+      setIsPrinting(false);
+      setPrintOverride(null);
+    };
     window.addEventListener('beforeprint', onBeforePrint);
     window.addEventListener('afterprint', onAfterPrint);
     return () => {
@@ -359,28 +429,20 @@ export default function App() {
     };
   }, []);
 
-  const triggerPrint = useCallback(() => {
-    flushSync(() => setIsPrinting(true));
+  const triggerPrint = useCallback((overridePages?: StudioDoc['pages'], offset?: { x: number; y: number }) => {
+    flushSync(() => {
+      setPrintOverride(overridePages ? { pages: overridePages, offset } : null);
+      setIsPrinting(true);
+    });
     requestAnimationFrame(() => {
       window.print();
     });
   }, []);
 
-  const notify = useCallback((msg: string, action?: { label: string; onAction: () => void }) => {
-    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    setToast({ message: msg, actionLabel: action?.label, onAction: action?.onAction });
-    toastTimerRef.current = window.setTimeout(
-      () => {
-        toastTimerRef.current = null;
-        setToast(null);
-      },
-      action ? 6500 : 2400,
-    );
-  }, []);
-
   const scheduleCloudSync = useCallback(
     (next: StudioDoc) => {
       if (!isSupabaseConfigured || !adminSessionRef.current || !cloudHydratedRef.current) return;
+      if (cloudConflictRef.current) return;
       if (cloudSyncTimerRef.current !== null) window.clearTimeout(cloudSyncTimerRef.current);
       setCloudStatus('syncing');
       cloudSyncTimerRef.current = window.setTimeout(() => {
@@ -953,19 +1015,70 @@ export default function App() {
     (bulletinId: string, status: BulletinStatus) => {
       const cur = docRef.current;
       const now = Date.now();
+      const target = cur.bulletins.find((b) => b.id === bulletinId);
+      let nextSnapshots = cur.designSnapshots;
+      let nextDesignId = target?.designId ?? 'active';
+
+      if (status === 'published' && target) {
+        const snap = createDesignSnapshot(cur, target.date);
+        nextDesignId = snap.id;
+        if (!cur.designSnapshots?.[snap.id]) {
+          nextSnapshots = { ...(cur.designSnapshots ?? {}), [snap.id]: snap };
+        }
+      } else if (status === 'draft') {
+        nextDesignId = 'active';
+      }
+
       const bulletins = cur.bulletins.map((b) =>
         b.id === bulletinId
-          ? { ...b, status, publishedAt: status === 'published' ? b.publishedAt || now : undefined, updatedAt: now }
+          ? {
+              ...b,
+              status,
+              designId: nextDesignId,
+              publishedAt: status === 'published' ? b.publishedAt || now : undefined,
+              updatedAt: now,
+            }
           : b,
       );
       const active = bulletins.find((b) => b.id === cur.activeBulletinId) ?? bulletins[0];
       commitDoc({
         ...cur,
+        designSnapshots: nextSnapshots,
         bulletins,
         data: composeBulletinData(cur.church, active),
       });
     },
     [commitDoc],
+  );
+
+  const handleTogglePublish = useCallback(
+    (bulletinId: string) => {
+      const target = docRef.current.bulletins.find((b) => b.id === bulletinId);
+      if (!target) return;
+      const nextStatus: BulletinStatus = target.status === 'published' ? 'draft' : 'published';
+      handleSetBulletinStatus(bulletinId, nextStatus);
+      notify(
+        nextStatus === 'published'
+          ? '주보를 발행하고 현재 시즌 디자인을 스냅샷으로 보존했습니다.'
+          : '주보를 임시저장(비공개)으로 전환했습니다.',
+      );
+    },
+    [handleSetBulletinStatus, notify],
+  );
+
+  const handleCopyShareUrl = useCallback(
+    (slug: string) => {
+      const url = buildShareUrl(slug);
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(url).then(
+          () => notify(`공유 링크를 복사했습니다: ${url}`),
+          () => notify(`공유 주소: ${url}`),
+        );
+      } else {
+        notify(`공유 주소: ${url}`);
+      }
+    },
+    [notify],
   );
 
   const selectBulletin = useCallback(
@@ -1053,40 +1166,44 @@ export default function App() {
     [commitDoc],
   );
 
-  const handleWeeklyPickElement = useCallback((el: StudioEl) => {
-    setMobilePane('panel');
-    if (el.type === 'text') {
-      if (el.dataField) setWeeklyTab('basic');
-      return;
-    }
-    if (el.type === 'data') {
-      switch (el.dataKind) {
-        case 'services':
-          setWeeklyTab('order');
-          break;
-        case 'sermon-card':
-        case 'cover-meta':
-          setWeeklyTab('basic');
-          break;
-        case 'news':
-          setWeeklyTab('news');
-          break;
-        case 'serve-next':
-        case 'cleaning':
-          setWeeklyTab('serve');
-          break;
-        case 'essay':
-          setWeeklyTab('essay');
-          break;
-        case 'worship-times':
-        case 'accounts':
-        case 'church-info':
-        case 'vision':
-          setWeeklyTab('church');
-          break;
+  const handleWeeklyPickElement = useCallback(
+    (el: StudioEl) => {
+      setMobilePane('panel');
+      if (el.type === 'text') {
+        if (el.dataField) setWeeklyTab('basic');
+        return;
       }
-    }
-  }, []);
+      if (el.type === 'data') {
+        switch (el.dataKind) {
+          case 'services':
+            setWeeklyTab('order');
+            break;
+          case 'sermon-card':
+          case 'cover-meta':
+            setWeeklyTab('basic');
+            break;
+          case 'news':
+            setWeeklyTab('news');
+            break;
+          case 'serve-next':
+          case 'cleaning':
+            setWeeklyTab('serve');
+            break;
+          case 'essay':
+            setWeeklyTab('essay');
+            break;
+          case 'worship-times':
+          case 'accounts':
+          case 'church-info':
+          case 'vision':
+            navigate({ page: 'data' });
+            notify('교회 고정 정보(예배시간·계좌·비전)는 데이터 관리 화면에서 수정합니다.');
+            break;
+        }
+      }
+    },
+    [navigate, notify],
+  );
 
   const addUploadAsset = useCallback(
     (asset: UploadedAsset) => {
@@ -1113,7 +1230,17 @@ export default function App() {
     [patchPage, notify],
   );
 
-  const handleOpenContentDrawer = useCallback(() => setShowContentDrawer(true), []);
+  const switchMode = useCallback(
+    (nextMode: StudioMode) => {
+      setSelectedIds([]);
+      setShowMobileMenu(false);
+      setMobilePane(nextMode === 'weekly' ? 'panel' : 'canvas');
+      navigate({ page: nextMode === 'design' ? 'design' : 'admin' });
+    },
+    [navigate],
+  );
+
+  const handleOpenContentDrawer = useCallback(() => switchMode('weekly'), [switchMode]);
 
   const handleCopy = useCallback(() => {
     const curPage = docRef.current.pages[pageIdxRef.current];
@@ -1135,16 +1262,6 @@ export default function App() {
     setSelectedIds([]);
     requestAnimationFrame(() => recordInteractionCost(performance.now() - t0));
   }, []);
-
-  const switchMode = useCallback(
-    (nextMode: StudioMode) => {
-      setSelectedIds([]);
-      setShowMobileMenu(false);
-      setMobilePane(nextMode === 'weekly' ? 'panel' : 'canvas');
-      navigate({ page: nextMode === 'design' ? 'design' : 'admin' });
-    },
-    [navigate],
-  );
 
   const exportProjectJson = () => {
     const blob = new Blob([JSON.stringify(docRef.current, null, 2)], { type: 'application/json' });
@@ -1219,7 +1336,6 @@ export default function App() {
       }
       if (e.key === 'Escape') {
         setSelectedIds([]);
-        setShowContentDrawer(false);
         setShowMobileMenu(false);
         setPendingTemplate(null);
         setPendingNextWeek(null);
@@ -1529,6 +1645,16 @@ export default function App() {
               <button
                 type="button"
                 className="tb-btn tb-desktop-only"
+                onClick={() => void reloadFromCloud()}
+                title="다른 기기에서 저장한 최신 주보를 서버에서 다시 불러오기"
+              >
+                새로고침
+              </button>
+            )}
+            {isSupabaseConfigured && adminSession && (
+              <button
+                type="button"
+                className="tb-btn tb-desktop-only"
                 onClick={() => {
                   void signOutAdmin().then(() => navigate({ page: 'login' }));
                 }}
@@ -1606,6 +1732,8 @@ export default function App() {
                   onSelectBulletin={selectBulletin}
                   onCreateNextWeek={createNextWeekBulletin}
                   onDeleteBulletin={deleteBulletin}
+                  onTogglePublish={handleTogglePublish}
+                  onCopyShareUrl={handleCopyShareUrl}
                   onSwitchToDesign={() => switchMode('design')}
                 />
               ) : (
@@ -1880,16 +2008,28 @@ export default function App() {
                     <span>JSON 불러오기</span>
                   </button>
                   {isSupabaseConfigured && adminSession && (
-                    <button
-                      type="button"
-                      className="tb-btn"
-                      onClick={() => {
-                        setShowMobileMenu(false);
-                        void signOutAdmin().then(() => navigate({ page: 'login' }));
-                      }}
-                    >
-                      <span>로그아웃</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="tb-btn"
+                        onClick={() => {
+                          setShowMobileMenu(false);
+                          void reloadFromCloud();
+                        }}
+                      >
+                        <span>클라우드 새로고침</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="tb-btn"
+                        onClick={() => {
+                          setShowMobileMenu(false);
+                          void signOutAdmin().then(() => navigate({ page: 'login' }));
+                        }}
+                      >
+                        <span>로그아웃</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -1901,13 +2041,48 @@ export default function App() {
           </div>
         )}
 
-        {showContentDrawer && (
-          <ContentDrawer
-            data={doc.data}
-            onChange={updateBulletinData}
-            onCreateNextWeek={createNextWeekBulletin}
-            onClose={() => setShowContentDrawer(false)}
-          />
+        {/* Multi-Device Cloud Write Conflict Resolution Dialog */}
+        {cloudConflict && (
+          <div className="modal-backdrop center">
+            <div className="confirm-modal" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+              <h3>다른 기기에서 더 최신 주보가 저장되었습니다</h3>
+              <p>
+                서버에 더 최근에 저장된 내용(
+                <strong>
+                  {new Date(cloudConflict.serverUpdatedAt).toLocaleTimeString('ko-KR', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })}
+                </strong>
+                )이 감지되어 자동 동기화를 잠시 중단했습니다.
+                <br />
+                어떻게 처리할지 선택해 주세요.
+              </p>
+              <div className="confirm-actions">
+                <button
+                  type="button"
+                  className="btn-sm"
+                  onClick={() => {
+                    setCloudConflict(null);
+                    runCloudSyncNow(docRef.current, true);
+                    notify('현재 화면의 내용으로 서버를 덮어썼습니다.');
+                  }}
+                >
+                  내 화면으로 덮어쓰기
+                </button>
+                <button
+                  type="button"
+                  className="btn-sm primary-sm"
+                  onClick={() => {
+                    void reloadFromCloud();
+                  }}
+                >
+                  서버 최신 불러오기 (권장)
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         {/* Template Overwrite Confirmation Dialog */}
@@ -2042,28 +2217,28 @@ export default function App() {
 
       {isPrinting && (
         <div className="print-only-sheets">
-          {doc.pages.map((p, idx) => (
-            <div key={p.id} className="print-sheet" style={{ background: p.bg }}>
-              {isRenderableImage(p.bgImage) && (
+          {(printOverride?.pages ?? doc.pages).map((p, idx) => {
+            const offX = printOverride?.offset ? printOverride.offset.x : doc.backOffsetX;
+            const offY = printOverride?.offset ? printOverride.offset.y : doc.backOffsetY;
+            return (
+              <div key={p.id} className="print-sheet" style={{ background: p.bg }}>
+                {isRenderableImage(p.bgImage) && (
+                  <div
+                    className="sheet-bg-img"
+                    style={{ backgroundImage: `url(${p.bgImage})`, opacity: p.bgImageOpacity ?? 0.25 }}
+                  />
+                )}
                 <div
-                  className="sheet-bg-img"
-                  style={{ backgroundImage: `url(${p.bgImage})`, opacity: p.bgImageOpacity ?? 0.25 }}
-                />
-              )}
-              <div
-                className="print-sheet-inner"
-                style={
-                  idx === 1 && (doc.backOffsetX || doc.backOffsetY)
-                    ? { transform: `translate(${doc.backOffsetX}mm, ${doc.backOffsetY}mm)` }
-                    : undefined
-                }
-              >
-                {p.elements.map((el) => (
-                  <ElementNode key={el.id} el={el} data={doc.data} interactive={false} />
-                ))}
+                  className="print-sheet-inner"
+                  style={idx === 1 && (offX || offY) ? { transform: `translate(${offX}mm, ${offY}mm)` } : undefined}
+                >
+                  {p.elements.map((el) => (
+                    <ElementNode key={el.id} el={el} data={doc.data} interactive={false} />
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </>

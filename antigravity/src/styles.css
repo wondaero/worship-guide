@@ -4684,10 +4684,12 @@ button:disabled {
 .pv-footer-links {
   display: flex;
   justify-content: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-top: 12px;
 }
-.pv-footer-links button {
+.pv-footer-links button,
+.pv-footer-ext {
   height: 32px;
   padding: 0 12px;
   border-radius: 8px;
@@ -4695,6 +4697,210 @@ button:disabled {
   background: #fff;
   color: var(--ui-ink);
   font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+.pv-footer-ext:hover {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+}
+
+/* Public Viewer: Collapsible Vision & Staff Contacts */
+.pv-vision-details {
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  border-radius: 12px;
+  background: #faf9f5;
+  padding: 10px 14px;
+}
+.pv-vision-details summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 800;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pv-vision-details summary::-webkit-details-marker {
+  display: none;
+}
+.pv-vision-details summary::after {
+  content: '▾';
+  font-size: 12px;
+  opacity: 0.7;
+  transition: transform 0.16s ease;
+}
+.pv-vision-details[open] summary::after {
+  transform: rotate(180deg);
+}
+.pv-vision-body {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed rgba(15, 23, 42, 0.12);
+}
+.pv-vision-head {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+.pv-vision-intro {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: #3f3d37;
+}
+.pv-vision-goals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pv-vision-goals li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  background: #fff;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 23, 42, 0.05);
+}
+
+.pv-staff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pv-staff-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #faf9f5;
+  border-radius: 10px;
+}
+.pv-staff-row > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: 13px;
+}
+.pv-staff-role {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.pv-staff-phone {
+  font-size: 12.5px;
+  color: #524f49;
+  font-variant-numeric: tabular-nums;
+}
+.pv-call-btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  color: var(--ui-ink);
+}
+
+/* WeeklyQuickEditor: Top Links & Inline Publish/Share Bar */
+.wk-top-links {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wk-pub-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.wk-pub-pill {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border);
+  background: #f8fafc;
+  color: #475569;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.wk-pub-pill.published {
+  background: #ecfdf5;
+  border-color: #86efac;
+  color: #166534;
+}
+.wk-share-mini {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border);
+  background: #fff;
+  color: var(--ui-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.wk-share-mini:hover {
+  border-color: var(--ui-accent);
+  background: #f5f3ff;
+}
+
+/* Multiline Compact Textarea for Worship Times & Serve-Next */
+.cd-mini-ta {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  padding: 5px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.38;
+  resize: vertical;
+  background: #fff;
+  color: var(--ui-ink);
+}
+.cd-mini-ta:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+}
+
+/* DataManagementPage: Full-Width Vision Card */
+.dp-vision-card {
+  grid-column: 1 / -1;
+}
+
+/* PrintPage: Seasonal Historical Design Snapshot Banner */
+.pp-snapshot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 16px;
+  background: #fefce8;
+  border-bottom: 1px solid #fde68a;
+  color: #854d0e;
+  font-size: 12.5px;
   font-weight: 600;
 }
 

@@ -104,6 +104,14 @@ export function dehydrateDocImages(doc: StudioDoc): {
       ...ct,
       pages: walkPages(ct.pages, replace),
     })),
+    designSnapshots: doc.designSnapshots
+      ? Object.fromEntries(
+          Object.entries(doc.designSnapshots).map(([k, snap]) => [
+            k,
+            { ...snap, pages: walkPages(snap.pages, replace) },
+          ]),
+        )
+      : undefined,
   };
   return { slim, newImages };
 }
@@ -122,6 +130,9 @@ export async function hydrateDocImages(doc: StudioDoc): Promise<StudioDoc> {
   walkPages(doc.pages, collect);
   doc.uploads.forEach((u) => collect(u.src));
   doc.customTemplates?.forEach((ct) => walkPages(ct.pages, collect));
+  if (doc.designSnapshots) {
+    Object.values(doc.designSnapshots).forEach((snap) => walkPages(snap.pages, collect));
+  }
 
   if (neededIds.size > 0) {
     try {
@@ -169,6 +180,14 @@ export async function hydrateDocImages(doc: StudioDoc): Promise<StudioDoc> {
       ...ct,
       pages: walkPages(ct.pages, resolveRef),
     })),
+    designSnapshots: doc.designSnapshots
+      ? Object.fromEntries(
+          Object.entries(doc.designSnapshots).map(([k, snap]) => [
+            k,
+            { ...snap, pages: walkPages(snap.pages, resolveRef) },
+          ]),
+        )
+      : undefined,
   };
 }
 
