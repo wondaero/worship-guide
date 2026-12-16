@@ -304,20 +304,59 @@ export interface StudioDoc {
   updatedAt: number;
 }
 
-export const KOREAN_FONTS = [
-  { name: 'Noto Sans KR', label: '노토 산스 (깔끔한 고딕)', kind: 'sans' },
-  { name: 'Nanum Gothic', label: '나눔고딕 (표준 주보)', kind: 'sans' },
-  { name: 'Gowun Dodum', label: '고운돋움 (부드러운 고딕)', kind: 'sans' },
-  { name: 'Nanum Myeongjo', label: '나눔명조 (클래식 명조)', kind: 'serif' },
-  { name: 'Noto Serif KR', label: '노토 세리프 (에디토리얼)', kind: 'serif' },
-  { name: 'Gowun Batang', label: '고운바탕 (따뜻한 명조)', kind: 'serif' },
-  { name: 'Nanum Brush Script', label: '나눔붓글씨 (표지 캘리)', kind: 'hand' },
-  { name: 'Nanum Pen Script', label: '나눔손글씨 (감성 필기)', kind: 'hand' },
-  { name: 'Gaegu', label: '개구체 (친근한 손글씨)', kind: 'hand' },
-  { name: 'Do Hyeon', label: '배달의민족 도현 (강조 제목)', kind: 'sans' },
-] as const;
+export type FontCategory = 'sans' | 'serif' | 'hand' | 'display';
+
+export const FONT_CATEGORY_LABELS: Record<'all' | FontCategory, string> = {
+  all: '전체',
+  sans: '고딕·본문',
+  serif: '명조·예배',
+  hand: '캘리·손글씨',
+  display: '제목·포스터',
+};
+
+export const KOREAN_FONTS: ReadonlyArray<{
+  name: string;
+  label: string;
+  desc: string;
+  kind: FontCategory;
+}> = [
+  // 고딕 · 본문 (6)
+  { name: 'Pretendard', label: '프리텐다드', desc: '현대 표준 본문·제목', kind: 'sans' },
+  { name: 'Noto Sans KR', label: '노토 산스', desc: '깔끔한 기본 고딕', kind: 'sans' },
+  { name: 'Nanum Gothic', label: '나눔고딕', desc: '표준 인쇄 주보', kind: 'sans' },
+  { name: 'IBM Plex Sans KR', label: 'IBM 플렉스 산스', desc: '단정하고 세련된 고딕', kind: 'sans' },
+  { name: 'Gowun Dodum', label: '고운돋움', desc: '부드럽고 따뜻한 고딕', kind: 'sans' },
+  { name: 'Sunflower', label: '해바라기', desc: '가볍고 산뜻한 본문·부제', kind: 'sans' },
+
+  // 명조 · 예배/표지 (5)
+  { name: 'Nanum Myeongjo', label: '나눔명조', desc: '클래식 예배·에세이', kind: 'serif' },
+  { name: 'Noto Serif KR', label: '노토 세리프', desc: '에디토리얼 명조', kind: 'serif' },
+  { name: 'Gowun Batang', label: '고운바탕', desc: '따뜻한 묵상 명조', kind: 'serif' },
+  { name: 'Song Myung', label: '송명', desc: '묵직한 성경·표지 타이틀', kind: 'serif' },
+  { name: 'Hahmlet', label: '함렛', desc: '세련된 현대 명조', kind: 'serif' },
+
+  // 캘리 · 붓글씨 · 손글씨 (7)
+  { name: 'Nanum Brush Script', label: '나눔붓글씨', desc: '표지 말씀 캘리그라피', kind: 'hand' },
+  { name: 'Nanum Pen Script', label: '나눔손글씨', desc: '감성 표어·비전 필기', kind: 'hand' },
+  { name: 'Yeon Sung', label: '연성', desc: '절기·성탄 붓글씨', kind: 'hand' },
+  { name: 'Dokdo', label: '독도', desc: '힘 있는 거친 붓캘리', kind: 'hand' },
+  { name: 'Gaegu', label: '개구체', desc: '친근한 손글씨', kind: 'hand' },
+  { name: 'Gamja Flower', label: '감자꽃', desc: '유초등·다음세대 감성', kind: 'hand' },
+  { name: 'Dongle', label: '동글', desc: '부드러운 둥근 손글씨', kind: 'hand' },
+
+  // 제목 · 절기 포스터 (6)
+  { name: 'Do Hyeon', label: '배민 도현', desc: '굵고 단단한 강조 제목', kind: 'display' },
+  { name: 'Jua', label: '배민 주아', desc: '수련회·청년부 친근 타이틀', kind: 'display' },
+  { name: 'Black Han Sans', label: '블랙 한 산스', desc: '강렬한 절기 포스터 제목', kind: 'display' },
+  { name: 'Bagel Fat One', label: '베이글 팻', desc: '둥글고 통통한 행사 타이틀', kind: 'display' },
+  { name: 'Gasoek One', label: '가석원', desc: '초강조 임팩트 타이틀', kind: 'display' },
+  { name: 'Gugi', label: '구기', desc: '모던 기하학 제목', kind: 'display' },
+];
 
 export function fontCss(name: string): string {
+  if (name === 'Pretendard') {
+    return "'Pretendard Variable', 'Pretendard', 'Noto Sans KR', sans-serif";
+  }
   const f = KOREAN_FONTS.find((x) => x.name === name);
   const fallback = f?.kind === 'serif' ? 'serif' : f?.kind === 'hand' ? 'cursive' : 'sans-serif';
   return `'${name}', ${fallback}`;

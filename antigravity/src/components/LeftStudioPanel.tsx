@@ -1,12 +1,14 @@
-import { memo, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { COVER_ARTWORKS } from '../artwork';
 import { CHURCH_ICONS, ChurchIcon, UiIcon } from '../icons';
 import { isRenderableImage } from '../idb';
+import { ensureFontLoaded, ensureFontsForList } from '../perf';
 import { createEl, r1, readAndResizeImage, uid } from '../store';
 import { uploadDataUrlToCloudStorage } from '../supabase';
 import { TEMPLATES } from '../templates';
 import {
   DATA_KIND_LABELS,
+  fontCss,
   type DataKind,
   type FitStatus,
   type StudioDoc,
@@ -95,6 +97,12 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
   const soft = doc.palette[2] || '#f0ebe0';
   const ink = doc.palette[3] || '#2b2a28';
   const customTemplates = doc.customTemplates ?? [];
+
+  useEffect(() => {
+    if (tab === 'text') {
+      ensureFontsForList(['Noto Serif KR', 'Pretendard', 'Song Myung', 'Jua']);
+    }
+  }, [tab]);
 
   const handleFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -603,7 +611,7 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
                       w: 80,
                       h: 24,
                       text: '본문 내용을 입력해 주세요. 여러 줄로 자유롭게 작성할 수 있습니다.',
-                      font: 'Noto Sans KR',
+                      font: 'Pretendard',
                       fontSize: 8.5,
                       color: ink,
                       lineHeight: 1.65,
@@ -611,8 +619,104 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
                   )
                 }
               >
-                <span style={{ fontSize: 13, color: ink }}>본문 단락 텍스트 추가</span>
-                <span>공지 · 안내문 · 자유 문구</span>
+                <span style={{ fontSize: 13, color: ink, fontFamily: fontCss('Pretendard') }}>본문 단락 텍스트 추가</span>
+                <span>프리텐다드 · 공지 · 안내문</span>
+              </button>
+
+              <button
+                type="button"
+                className="text-preset-card"
+                onClick={() => {
+                  ensureFontLoaded('Song Myung');
+                  onAddElement(
+                    createEl('text', {
+                      name: '성경 말씀 인용구',
+                      w: 82,
+                      h: 22,
+                      text: '“너희는 먼저 그의 나라와 그의 의를 구하라”\n— 마태복음 6:33',
+                      font: 'Song Myung',
+                      fontSize: 12.5,
+                      color: ink,
+                      align: 'center',
+                      valign: 'middle',
+                      lineHeight: 1.5,
+                    }),
+                  );
+                }}
+              >
+                <strong style={{ fontSize: 15, fontFamily: fontCss('Song Myung'), color: ink }}>
+                  “성경 말씀 인용구”
+                </strong>
+                <span>송명 · 묵직한 명조 표지/묵상</span>
+              </button>
+
+              <button
+                type="button"
+                className="text-preset-card"
+                onClick={() => {
+                  ensureFontLoaded('Jua');
+                  onAddElement(
+                    createEl('text', {
+                      name: '절기·행사 큰 제목',
+                      w: 84,
+                      h: 16,
+                      text: '2026 여름 수련회',
+                      font: 'Jua',
+                      fontSize: 21,
+                      color: primary,
+                      align: 'center',
+                      valign: 'middle',
+                    }),
+                  );
+                }}
+              >
+                <strong style={{ fontSize: 18, fontFamily: fontCss('Jua'), color: primary }}>
+                  절기 · 수련회 타이틀
+                </strong>
+                <span>배민 주아 · 행사 · 다음세대</span>
+              </button>
+
+              <button
+                type="button"
+                className="text-preset-card"
+                onClick={() => {
+                  ensureFontLoaded('Pretendard');
+                  onAddElement(
+                    createEl('text', {
+                      name: '강조 안내 박스',
+                      w: 84,
+                      h: 18,
+                      text: '안내 사항\n시간 · 장소 · 문의 내용을 적어주세요.',
+                      font: 'Pretendard',
+                      fontSize: 8.5,
+                      fontWeight: 500,
+                      color: ink,
+                      fill: soft,
+                      stroke: primary,
+                      strokeWidth: 0.35,
+                      radius: 2.5,
+                      padX: 3.5,
+                      padY: 2.5,
+                      lineHeight: 1.55,
+                    }),
+                  );
+                }}
+              >
+                <span
+                  style={{
+                    display: 'block',
+                    padding: '4px 8px',
+                    borderRadius: 6,
+                    background: soft,
+                    border: `1px solid ${primary}`,
+                    fontSize: 12,
+                    color: ink,
+                    fontFamily: fontCss('Pretendard'),
+                  }}
+                >
+                  강조 안내 박스 추가
+                </span>
+                <span>배경색·테두리 포함 공지 카드</span>
               </button>
             </div>
           </div>

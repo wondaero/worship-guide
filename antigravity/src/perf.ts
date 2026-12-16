@@ -41,47 +41,83 @@ export function loadQrDataUrl(url: string, dark = '#1f2329'): Promise<string> {
   return p;
 }
 
-/* ---------- 2. On-Demand Korean Google Font Loader ---------- */
+/* ---------- 2. On-Demand Korean Webfont Loader (Google Fonts + Pretendard CDN) ---------- */
+const CUSTOM_FONT_STYLESHEETS: Record<string, string> = {
+  Pretendard:
+    'https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css',
+};
+
 const FONT_QUERY: Record<string, string> = {
+  // 고딕
   'Noto Sans KR': 'Noto+Sans+KR:wght@400;500;700;900',
   'Nanum Gothic': 'Nanum+Gothic:wght@400;700;800',
+  'IBM Plex Sans KR': 'IBM+Plex+Sans+KR:wght@400;500;700',
   'Gowun Dodum': 'Gowun+Dodum',
+  'Sunflower': 'Sunflower:wght@300;500;700',
+  // 명조
   'Nanum Myeongjo': 'Nanum+Myeongjo:wght@400;700;800',
   'Noto Serif KR': 'Noto+Serif+KR:wght@400;600;700',
   'Gowun Batang': 'Gowun+Batang:wght@400;700',
+  'Song Myung': 'Song+Myung',
+  'Hahmlet': 'Hahmlet:wght@400;600;700',
+  // 캘리 · 손글씨
   'Nanum Brush Script': 'Nanum+Brush+Script',
   'Nanum Pen Script': 'Nanum+Pen+Script',
+  'Yeon Sung': 'Yeon+Sung',
+  'Dokdo': 'Dokdo',
   'Gaegu': 'Gaegu:wght@400;700',
+  'Gamja Flower': 'Gamja+Flower',
+  'Dongle': 'Dongle:wght@400;700',
+  // 제목 · 포스터
   'Do Hyeon': 'Do+Hyeon',
+  'Jua': 'Jua',
+  'Black Han Sans': 'Black+Han+Sans',
+  'Bagel Fat One': 'Bagel+Fat+One',
+  'Gasoek One': 'Gasoek+One',
+  'Gugi': 'Gugi',
 };
 
 // Preloaded in index.html for instant first paint
 const loadedFonts = new Set<string>(['Noto Sans KR', 'Nanum Gothic', 'Nanum Brush Script', 'Nanum Pen Script']);
 
-export function ensureFontLoaded(fontName: string): void {
-  if (!fontName || loadedFonts.has(fontName)) return;
-  const q = FONT_QUERY[fontName];
-  if (!q) return;
-  loadedFonts.add(fontName);
+function injectStylesheet(href: string): void {
   const link = document.createElement('link');
   link.rel = 'stylesheet';
-  link.href = `https://fonts.googleapis.com/css2?family=${q}&display=swap`;
+  link.href = href;
   document.head.appendChild(link);
 }
 
+export function ensureFontLoaded(fontName: string): void {
+  if (!fontName || loadedFonts.has(fontName)) return;
+  const customHref = CUSTOM_FONT_STYLESHEETS[fontName];
+  if (customHref) {
+    loadedFonts.add(fontName);
+    injectStylesheet(customHref);
+    return;
+  }
+  const q = FONT_QUERY[fontName];
+  if (!q) return;
+  loadedFonts.add(fontName);
+  injectStylesheet(`https://fonts.googleapis.com/css2?family=${q}&display=swap`);
+}
+
 export function ensureFontsForList(fonts: Iterable<string>): void {
-  const missing: string[] = [];
+  const missingGoogle: string[] = [];
   for (const f of fonts) {
-    if (f && !loadedFonts.has(f) && FONT_QUERY[f]) {
+    if (!f || loadedFonts.has(f)) continue;
+    const customHref = CUSTOM_FONT_STYLESHEETS[f];
+    if (customHref) {
       loadedFonts.add(f);
-      missing.push(`family=${FONT_QUERY[f]}`);
+      injectStylesheet(customHref);
+      continue;
+    }
+    if (FONT_QUERY[f]) {
+      loadedFonts.add(f);
+      missingGoogle.push(`family=${FONT_QUERY[f]}`);
     }
   }
-  if (!missing.length) return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = `https://fonts.googleapis.com/css2?${missing.join('&')}&display=swap`;
-  document.head.appendChild(link);
+  if (!missingGoogle.length) return;
+  injectStylesheet(`https://fonts.googleapis.com/css2?${missingGoogle.join('&')}&display=swap`);
 }
 
 /* ---------- 3. Binary-Search AutoFit Cache (O(log N) layout reads, 66% floor, { over, scale }) ---------- */

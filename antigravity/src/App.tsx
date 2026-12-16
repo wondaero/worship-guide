@@ -366,13 +366,13 @@ export default function App() {
 
   useEffect(() => {
     const fonts = new Set<string>();
-    for (const p of doc.pages) {
+    for (const p of canvasDoc.pages) {
       for (const el of p.elements) {
         if (el.font) fonts.add(el.font);
       }
     }
     ensureFontsForList(fonts);
-  }, [doc.templateId, doc.pages]);
+  }, [canvasDoc.templateId, canvasDoc.pages]);
 
   useEffect(() => {
     const onFontsLoaded = () => clearFitCache();
@@ -490,12 +490,26 @@ export default function App() {
   }, []);
 
   const triggerPrint = useCallback((overridePages?: StudioDoc['pages'], offset?: { x: number; y: number }) => {
+    const pagesToPrint = overridePages ?? docRef.current.pages;
+    const printFonts = new Set<string>();
+    for (const p of pagesToPrint) {
+      for (const el of p.elements) {
+        if (el.font) printFonts.add(el.font);
+      }
+    }
+    ensureFontsForList(printFonts);
+
     flushSync(() => {
       setPrintOverride(overridePages ? { pages: overridePages, offset } : null);
       setIsPrinting(true);
     });
-    requestAnimationFrame(() => {
-      window.print();
+
+    const fontsReady = document.fonts?.ready ?? Promise.resolve();
+    const timeout = new Promise<void>((resolve) => window.setTimeout(resolve, 1200));
+    void Promise.race([fontsReady, timeout]).then(() => {
+      requestAnimationFrame(() => {
+        window.print();
+      });
     });
   }, []);
 

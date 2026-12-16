@@ -5371,6 +5371,164 @@ button:disabled {
   }
 }
 
+/* ========== Live Font Preview Picker (RightInspector) ========== */
+.font-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.fp-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.fp-cat-mini {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ui-accent);
+  background: var(--ui-accent-soft);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.fp-trigger {
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border);
+  background: #fff;
+  color: var(--ui-ink);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.14s, box-shadow 0.14s;
+}
+.fp-trigger:hover {
+  border-color: var(--ui-border-strong);
+}
+.fp-trigger.open {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.12);
+}
+.fp-trigger-name {
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-trigger-arrow {
+  font-size: 11px;
+  color: var(--ui-muted);
+  flex: none;
+}
+.fp-panel {
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.fp-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.fp-cat-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border);
+  background: #fff;
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.fp-cat-btn.active {
+  background: var(--ui-accent);
+  border-color: var(--ui-accent);
+  color: #fff;
+}
+.fp-search {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--ui-border);
+  background: #fff;
+  font-size: 12px;
+  color: var(--ui-ink);
+}
+.fp-search:focus {
+  outline: none;
+  border-color: var(--ui-accent);
+}
+.fp-list {
+  max-height: 260px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+.fp-item {
+  width: 100%;
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.fp-item:hover {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+.fp-item.active {
+  border-color: var(--ui-accent);
+  background: #eef2ff;
+}
+.fp-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.fp-item-sample {
+  font-size: 14.5px;
+  font-weight: 400;
+  color: var(--ui-ink);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fp-check {
+  color: var(--ui-accent);
+  font-weight: 800;
+  font-size: 12px;
+  flex: none;
+}
+.fp-item-desc {
+  font-size: 10.5px;
+  color: var(--ui-muted);
+}
+.fp-empty {
+  padding: 16px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+
 /* ========== Print Only A4 Landscape Output ========== */
 .print-only-sheets {
   display: none;

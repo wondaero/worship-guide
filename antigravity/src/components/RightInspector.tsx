@@ -1,12 +1,15 @@
-import { memo } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { CHURCH_ICONS, ChurchIcon } from '../icons';
+import { ensureFontLoaded, ensureFontsForList } from '../perf';
 import { readAndResizeImage } from '../store';
 import { uploadDataUrlToCloudStorage } from '../supabase';
 import {
   DATA_KIND_LABELS,
+  FONT_CATEGORY_LABELS,
   KOREAN_FONTS,
   fontCss,
   type DataKind,
+  type FontCategory,
   type PageFormat,
   type StrokeStyle,
   type StudioDoc,
@@ -30,6 +33,119 @@ interface RightInspectorProps {
   onDelete: () => void;
   onOrder: (dir: 'front' | 'forward' | 'backward' | 'back') => void;
   onOpenContentDrawer: () => void;
+}
+
+const FONT_CATS: Array<'all' | FontCategory> = ['all', 'sans', 'serif', 'hand', 'display'];
+
+function FontPicker({ value, onChange }: { value: string; onChange: (font: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [cat, setCat] = useState<'all' | FontCategory>('all');
+  const [query, setQuery] = useState('');
+
+  const current = useMemo(
+    () => KOREAN_FONTS.find((f) => f.name === value) ?? KOREAN_FONTS[0],
+    [value],
+  );
+
+  const visibleFonts = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return KOREAN_FONTS.filter((f) => {
+      if (cat !== 'all' && f.kind !== cat) return false;
+      if (!q) return true;
+      return (
+        f.label.toLowerCase().includes(q) ||
+        f.name.toLowerCase().includes(q) ||
+        f.desc.toLowerCase().includes(q)
+      );
+    });
+  }, [cat, query]);
+
+  // Lazily load ONLY the currently visible preview fonts when the picker is open
+  useEffect(() => {
+    if (!open) return;
+    ensureFontsForList(visibleFonts.map((f) => f.name));
+  }, [open, visibleFonts]);
+
+  return (
+    <div className="prop-block font-picker">
+      <div className="fp-label-row">
+        <span className="prop-label">글꼴 ({KOREAN_FONTS.length}종)</span>
+        <span className="fp-cat-mini">{FONT_CATEGORY_LABELS[current.kind]}</span>
+      </div>
+      <button
+        type="button"
+        className={`fp-trigger${open ? ' open' : ''}`}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="fp-trigger-name" style={{ fontFamily: fontCss(current.name) }}>
+          {current.label}
+        </span>
+        <span className="fp-trigger-arrow">{open ? '▴' : '▾'}</span>
+      </button>
+
+      {open && (
+        <div className="fp-panel" role="listbox" aria-label="한글 글꼴 선택">
+          <div className="fp-cats" role="tablist" aria-label="글꼴 분류">
+            {FONT_CATS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                role="tab"
+                aria-selected={cat === c}
+                className={`fp-cat-btn${cat === c ? ' active' : ''}`}
+                onClick={() => setCat(c)}
+              >
+                {FONT_CATEGORY_LABELS[c]}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="search"
+            className="fp-search"
+            placeholder="글꼴 이름·용도 검색 (예: 붓글씨, 명조, 수련회)"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+
+          <div className="fp-list">
+            {visibleFonts.length === 0 ? (
+              <div className="fp-empty">검색 결과가 없습니다.</div>
+            ) : (
+              visibleFonts.map((f) => {
+                const selected = f.name === value;
+                return (
+                  <button
+                    key={f.name}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    className={`fp-item${selected ? ' active' : ''}`}
+                    onClick={() => {
+                      ensureFontLoaded(f.name);
+                      onChange(f.name);
+                      setOpen(false);
+                    }}
+                  >
+                    <div className="fp-item-top">
+                      <strong className="fp-item-sample" style={{ fontFamily: fontCss(f.name) }}>
+                        {f.label} · 주일예배 주보
+                      </strong>
+                      {selected && <span className="fp-check">✓</span>}
+                    </div>
+                    <span className="fp-item-desc">
+                      {FONT_CATEGORY_LABELS[f.kind]} · {f.desc}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function ColorRow({
@@ -546,20 +662,7 @@ export const RightInspector = memo(function RightInspector({
               </div>
             </>
           )}
-          <label className="prop-block">
-            <span className="prop-label">글꼴</span>
-            <select
-              value={el.font}
-              style={{ fontFamily: fontCss(el.font) }}
-              onChange={(e) => onPatchEl({ font: e.target.value })}
-            >
-              {KOREAN_FONTS.map((f) => (
-                <option key={f.name} value={f.name}>
-                  {f.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <FontPicker value={el.font} onChange={(font) => onPatchEl({ font })} />
 
           <div className="grid-2">
             <NumInput
