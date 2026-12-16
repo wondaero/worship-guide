@@ -102,13 +102,14 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 5px;
-  min-width: 0;
+  flex: 0 0 auto;
 }
 
 .tb-brand {
   display: flex;
   align-items: center;
   gap: 7px;
+  flex: none;
 }
 
 .tb-logo {
@@ -3385,8 +3386,30 @@ button:disabled {
   min-width: 0;
 }
 
-/* Tablet (901px ~ 1180px) */
-@media (max-width: 1180px) {
+/* Compact Laptop & Large Tablet (<= 1460px): move secondary utilities into ⋯ menu */
+@media (max-width: 1460px) {
+  .tb-extra {
+    display: none;
+  }
+  .tb-mobile-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 34px;
+    padding: 0 8px;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+  }
+  .tb-mobile-more.active {
+    background: var(--ui-accent-soft);
+    border-color: #bfdbfe;
+    color: var(--ui-accent);
+  }
+}
+
+/* Medium Laptop & iPad Landscape (<= 1260px) */
+@media (max-width: 1260px) {
   .tb-brand h1,
   .tb-sep {
     display: none;
@@ -3394,11 +3417,22 @@ button:disabled {
   .tb-bulletin-pick select {
     max-width: 126px;
   }
+}
+
+/* Tablet (901px ~ 1180px) */
+@media (max-width: 1180px) {
   .studio-main {
     grid-template-columns: 288px minmax(0, 1fr) 252px;
   }
   .studio-main.mode-weekly {
     grid-template-columns: 332px minmax(0, 1fr);
+  }
+}
+
+/* Narrow Tablet / Split-Screen (<= 1040px): move guide toggles into ⋯ menu */
+@media (max-width: 1040px) {
+  .tb-center {
+    display: none;
   }
 }
 
@@ -3420,21 +3454,6 @@ button:disabled {
   }
   .mode-lbl-short {
     display: inline;
-  }
-  .tb-mobile-more {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 34px;
-    padding: 0 8px;
-    font-size: 16px;
-    font-weight: 800;
-    letter-spacing: 0.05em;
-  }
-  .tb-mobile-more.active {
-    background: var(--ui-accent-soft);
-    border-color: #bfdbfe;
-    color: var(--ui-accent);
   }
   .tb-logo {
     width: 26px;

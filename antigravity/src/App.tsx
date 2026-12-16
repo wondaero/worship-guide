@@ -2101,7 +2101,7 @@ export default function App() {
 
           <div className="tb-right">
             <span
-              className="storage-pill tb-desktop-only"
+              className="storage-pill tb-desktop-only tb-extra"
               title={
                 isSupabaseConfigured
                   ? `Supabase 클라우드 상태: ${cloudStatus} · 로컬 ${storageLabel}`
@@ -2116,12 +2116,6 @@ export default function App() {
                     : `클라우드 · ${storageLabel}`
                 : `저장 ${storageLabel}`}
             </span>
-            {isDesignEditor && (
-              <button type="button" className="tb-btn soft tb-desktop-only" onClick={handleOpenContentDrawer}>
-                <UiIcon.EditDoc />
-                <span>주보 내용</span>
-              </button>
-            )}
             <button
               type="button"
               className="tb-btn"
@@ -2131,13 +2125,13 @@ export default function App() {
               <UiIcon.Phone />
               <span>뷰어</span>
             </button>
-            <button type="button" className="tb-btn tb-desktop-only" onClick={exportProjectJson} title="JSON 파일로 백업">
+            <button type="button" className="tb-btn tb-desktop-only tb-extra" onClick={exportProjectJson} title="JSON 파일로 백업">
               <UiIcon.Download />
               <span>저장</span>
             </button>
             <button
               type="button"
-              className="tb-btn tb-desktop-only"
+              className="tb-btn tb-desktop-only tb-extra"
               onClick={() => importInputRef.current?.click()}
               title="JSON 파일 불러오기"
             >
@@ -2157,7 +2151,7 @@ export default function App() {
             {isSupabaseConfigured && adminSession && (
               <button
                 type="button"
-                className="tb-btn tb-desktop-only"
+                className="tb-btn tb-desktop-only tb-extra"
                 onClick={() => void reloadFromCloud()}
                 title="다른 기기에서 저장한 최신 주보를 서버에서 다시 불러오기"
               >
@@ -2167,7 +2161,7 @@ export default function App() {
             {isSupabaseConfigured && adminSession && (
               <button
                 type="button"
-                className="tb-btn tb-desktop-only"
+                className="tb-btn tb-desktop-only tb-extra"
                 onClick={() => {
                   void signOutAdmin().then(() => navigate({ page: 'login' }));
                 }}
