@@ -1547,25 +1547,32 @@ button:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 16px;
-  gap: 16px;
+  padding: 0 14px;
+  gap: 12px;
+  overflow: hidden;
+  container-type: inline-size;
 }
 
 .slide-strip {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .slide-thumb {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 6px 12px 6px 7px;
+  gap: 9px;
+  padding: 6px 11px 6px 7px;
   border: 1.5px solid var(--ui-border);
   border-radius: 9px;
   background: #fff;
   text-align: left;
+  min-width: 0;
+  flex: 0 1 auto;
   transition: all 0.14s;
 }
 .slide-thumb:hover {
@@ -1598,20 +1605,26 @@ button:disabled {
   flex-direction: column;
   gap: 2px;
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
 }
 .slide-meta strong {
   font-size: 12.5px;
   color: var(--ui-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .slide-meta span {
   font-size: 11px;
   color: var(--ui-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .zoom-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   flex: none;
 }
 .canvas-tip {
@@ -1624,6 +1637,36 @@ button:disabled {
     display: none;
   }
 }
+
+/* Container-aware footer compaction so thumbnails NEVER collide with zoom/perf controls */
+@container (max-width: 780px) {
+  .perf-pill {
+    display: none;
+  }
+}
+@container (max-width: 640px) {
+  .slide-mini-canvas {
+    width: 44px;
+    height: 31px;
+  }
+  .slide-meta span {
+    display: none;
+  }
+  .slide-thumb {
+    padding: 5px 10px 5px 6px;
+    gap: 7px;
+  }
+}
+@container (max-width: 420px) {
+  .slide-mini-canvas {
+    display: none;
+  }
+  .slide-thumb {
+    padding: 6px 10px;
+    gap: 0;
+  }
+}
+
 .zoom-controls {
   display: flex;
   border: 1px solid var(--ui-border);
