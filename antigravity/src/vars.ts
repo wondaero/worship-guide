@@ -215,6 +215,11 @@ export function collectDocUnresolvedVars(pages: StudioPage[], data: BulletinData
     for (const el of els) {
       if (el.hidden) continue;
       if (el.type === 'text') scan(el.dataField ? String(data[el.dataField] ?? '') : el.text);
+      if (el.type === 'table' && el.tableData?.rows) {
+        for (const row of el.tableData.rows) {
+          for (const cell of row) scan(cell);
+        }
+      }
       if (el.children) scanEls(el.children);
     }
   };
@@ -248,7 +253,7 @@ export function collectDocUnresolvedVars(pages: StudioPage[], data: BulletinData
   return Array.from(found);
 }
 
-/** 로테이션 타이틀 변경 시: 디자인 텍스트 + 현재 활성 주보의 {{oldTitle}} → {{newTitle}} 일괄 변경 (지난 히스토리는 유지) */
+/** 로테이션 타이틀 변경 시: 디자인 텍스트 + 표 셀 + 현재 활성 주보의 {{oldTitle}} → {{newTitle}} 일괄 변경 (지난 히스토리는 유지) */
 function replaceVarNameInText(text: string, oldKey: string, newKey: string): string {
   if (!text || !text.includes('{{')) return text;
   return text.replace(VAR_RE, (full, rawKey: string) => (rawKey.trim() === oldKey ? `{{${newKey}}}` : full));
@@ -260,6 +265,19 @@ function replaceVarInEls(els: StudioEl[], oldKey: string, newKey: string): Studi
     if (el.text && el.text.includes('{{')) {
       const replaced = replaceVarNameInText(el.text, oldKey, newKey);
       if (replaced !== el.text) next = { ...next, text: replaced };
+    }
+    if (el.type === 'table' && el.tableData?.rows) {
+      let tableChanged = false;
+      const nextRows = el.tableData.rows.map((row) =>
+        row.map((cell) => {
+          const replaced = replaceVarNameInText(cell, oldKey, newKey);
+          if (replaced !== cell) tableChanged = true;
+          return replaced;
+        }),
+      );
+      if (tableChanged) {
+        next = { ...next, tableData: { ...el.tableData, rows: nextRows } };
+      }
     }
     if (el.children) {
       const nextKids = replaceVarInEls(el.children, oldKey, newKey);

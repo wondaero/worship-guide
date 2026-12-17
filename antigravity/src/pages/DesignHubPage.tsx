@@ -145,6 +145,38 @@ function MiniSheetPreview({ page, palette }: { page?: StudioPage; palette: strin
               />
             );
           }
+          if (el.type === 'table') {
+            return (
+              <g key={el.id} opacity={0.9}>
+                <rect
+                  x={el.x}
+                  y={el.y}
+                  width={Math.max(4, el.w)}
+                  height={Math.max(4, el.h)}
+                  rx={1.5}
+                  fill="#ffffff"
+                  stroke={el.stroke || '#cbd5e1'}
+                  strokeWidth={0.6}
+                />
+                <rect
+                  x={el.x}
+                  y={el.y}
+                  width={Math.max(4, el.w)}
+                  height={Math.min(5, el.h * 0.3)}
+                  rx={1}
+                  fill={el.accentColor || primary}
+                />
+                <line
+                  x1={el.x}
+                  y1={el.y + el.h * 0.62}
+                  x2={el.x + el.w}
+                  y2={el.y + el.h * 0.62}
+                  stroke="#cbd5e1"
+                  strokeWidth={0.5}
+                />
+              </g>
+            );
+          }
           if (el.type === 'image' || el.type === 'qr') {
             return (
               <rect

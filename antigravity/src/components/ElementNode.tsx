@@ -50,11 +50,15 @@ export const ElementNode = memo(function ElementNode({
   const varMap = useMemo(() => buildVarMap(data), [data]);
   const displayText = useMemo(() => (el.type === 'text' ? resolveVars(rawText, varMap) : ''), [el.type, rawText, varMap]);
   const varsSig = useMemo(() => JSON.stringify(data.vars ?? {}), [data.vars]);
+  const tableSig = useMemo(
+    () => (el.type === 'table' ? JSON.stringify(el.tableData ?? null) : ''),
+    [el.type, el.tableData],
+  );
   const minScale = el.minScale ?? 0.66;
 
   // O(log N) binary-search auto-fit + document.fonts.ready + ResizeObserver (skipped mid-drag)
   useLayoutEffect(() => {
-    if (el.type !== 'text' && el.type !== 'data') return;
+    if (el.type !== 'text' && el.type !== 'data' && el.type !== 'table') return;
     if (isEditing) return;
     const box = boxRef.current;
     const inner = innerRef.current;
@@ -64,23 +68,25 @@ export const ElementNode = memo(function ElementNode({
     const contentSig =
       el.type === 'text'
         ? displayText
-        : [
-            el.dataKind,
-            data.date,
-            data.issue,
-            data.sermon.title,
-            data.sermon.scripture,
-            data.news.map((n) => `${n.title.length}:${n.body.length}:${n.numbered ? 1 : 0}`).join(','),
-            data.services.map((s) => `${s.name}:${s.rows.length}`).join(','),
-            data.message.title.length,
-            data.message.body.length,
-            data.worshipTimes.length,
-            data.serveNext.length,
-            data.cleaning.length,
-            data.accounts.length,
-            data.vision.goals.length,
-            varsSig,
-          ].join('|');
+        : el.type === 'table'
+          ? `${tableSig}|${varsSig}`
+          : [
+              el.dataKind,
+              data.date,
+              data.issue,
+              data.sermon.title,
+              data.sermon.scripture,
+              data.news.map((n) => `${n.title.length}:${n.body.length}:${n.numbered ? 1 : 0}`).join(','),
+              data.services.map((s) => `${s.name}:${s.rows.length}`).join(','),
+              data.message.title.length,
+              data.message.body.length,
+              data.worshipTimes.length,
+              data.serveNext.length,
+              data.cleaning.length,
+              data.accounts.length,
+              data.vision.goals.length,
+              varsSig,
+            ].join('|');
 
     const measureNow = (bypassCache = false) => {
       if (!alive || !boxRef.current || !innerRef.current) return;
@@ -134,6 +140,7 @@ export const ElementNode = memo(function ElementNode({
     el.padY,
     displayText,
     varsSig,
+    tableSig,
     el.dataKind,
     el.autoFit,
     minScale,
@@ -303,6 +310,112 @@ export const ElementNode = memo(function ElementNode({
         </div>
       );
       break;
+
+    case 'table': {
+      const td = el.tableData ?? {
+        rows: [
+          ['구분', '내용'],
+          ['항목 1', ''],
+        ],
+        headerRow: true,
+      };
+      const rows = td.rows.length ? td.rows : [['']];
+      const colCount = Math.max(1, ...rows.map((r) => r.length));
+      const rawWidths =
+        td.colWidths && td.colWidths.length === colCount
+          ? td.colWidths
+          : Array.from({ length: colCount }, () => Math.round(100 / colCount));
+      const wSum = rawWidths.reduce((a, b) => a + Math.max(1, b), 0) || 100;
+      const pctWidths = rawWidths.map((w) => `${(Math.max(1, w) / wSum) * 100}%`);
+      const aligns = td.colAligns ?? [];
+      const headerBg1 = el.accentColor || '#6f7548';
+      const headerBg2 = el.accent2Color || '#a87d6f';
+      const stripeBg = el.softColor || '#f6f3ec';
+      const hasBorder = el.strokeWidth > 0 && Boolean(el.stroke) && el.stroke !== 'transparent';
+      const cellBorder = hasBorder ? `${el.strokeWidth}mm ${el.strokeStyle || 'solid'} ${el.stroke}` : 'none';
+      const headerCells = td.headerRow && rows.length > 0 ? rows[0] : null;
+      const bodyRows = td.headerRow ? rows.slice(1) : rows;
+
+      content = (
+        <div
+          ref={boxRef}
+          className="st-table-box"
+          style={{
+            background: el.fill === 'transparent' ? 'transparent' : el.fill,
+            borderRadius: el.radius ? `${el.radius}mm` : undefined,
+            boxShadow: el.shadow ? '0 2mm 6mm rgba(15, 23, 42, 0.14)' : undefined,
+            border: cellBorder,
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            ref={innerRef}
+            className="st-table-inner"
+            style={{
+              fontFamily: fontCss(el.font),
+              fontSize: `${el.fontSize}pt`,
+              lineHeight: el.lineHeight || 1.38,
+              color: el.color,
+            }}
+          >
+            <table className="el-table">
+              <colgroup>
+                {pctWidths.map((w, ci) => (
+                  <col key={ci} style={{ width: w }} />
+                ))}
+              </colgroup>
+              {headerCells && (
+                <thead>
+                  <tr>
+                    {Array.from({ length: colCount }).map((_, ci) => {
+                      const bg = td.headerTwoTone && ci % 2 === 1 ? headerBg2 : headerBg1;
+                      return (
+                        <th
+                          key={ci}
+                          style={{
+                            background: bg,
+                            color: '#ffffff',
+                            textAlign: aligns[ci] || 'center',
+                            borderRight: ci < colCount - 1 ? cellBorder : 'none',
+                            borderBottom: cellBorder,
+                          }}
+                        >
+                          {resolveVars(headerCells[ci] ?? '', varMap) || '\u00a0'}
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+              )}
+              <tbody>
+                {bodyRows.map((row, ri) => (
+                  <tr
+                    key={ri}
+                    style={{
+                      background: td.striped && ri % 2 === 1 ? stripeBg : 'transparent',
+                    }}
+                  >
+                    {Array.from({ length: colCount }).map((_, ci) => (
+                      <td
+                        key={ci}
+                        style={{
+                          textAlign: aligns[ci] || 'left',
+                          borderRight: ci < colCount - 1 ? cellBorder : 'none',
+                          borderBottom: ri < bodyRows.length - 1 ? cellBorder : 'none',
+                        }}
+                      >
+                        {resolveVars(row[ci] ?? '', varMap) || '\u00a0'}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      );
+      break;
+    }
 
     case 'group':
       content = (

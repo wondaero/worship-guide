@@ -9,7 +9,21 @@ export type ElType =
   | 'image'
   | 'qr'
   | 'data'
+  | 'table'
   | 'group';
+
+export interface TableData {
+  rows: string[][];
+  headerRow: boolean;
+  /** true면 헤더 열을 주 강조색/보조 강조색 2톤으로 교차 표시 */
+  headerTwoTone?: boolean;
+  /** 짝수 본문 행에 연한 배경색 줄무늬 적용 */
+  striped?: boolean;
+  /** 열 너비 비율 (합계 100 권장, 미지정 시 균등 분할) */
+  colWidths?: number[];
+  /** 열별 글자 정렬 */
+  colAligns?: Array<'left' | 'center' | 'right'>;
+}
 
 export type DataKind =
   | 'worship-times'
@@ -85,6 +99,7 @@ export interface StudioEl {
   qrUrl?: string;
   qrLabel?: string;
   dataKind?: DataKind;
+  tableData?: TableData;
   accentColor?: string;
   accent2Color?: string;
   softColor?: string;

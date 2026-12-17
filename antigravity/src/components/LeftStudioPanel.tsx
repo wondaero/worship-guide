@@ -61,6 +61,7 @@ const EL_TYPE_BADGE: Record<StudioEl['type'], string> = {
   image: '▣',
   qr: '⊞',
   data: '◈',
+  table: '▦',
   group: '◫',
 };
 
@@ -424,6 +425,70 @@ export const LeftStudioPanel = memo(function LeftStudioPanel({
                 >
                   <div className="shape-prev qr">QR</div>
                   <span>QR 코드</span>
+                </button>
+                <button
+                  type="button"
+                  className="shape-tile"
+                  onClick={() => {
+                    ensureFontLoaded('Pretendard');
+                    onAddElement(
+                      createEl('table', {
+                        name: '표 (3×4)',
+                        w: 84,
+                        h: 34,
+                        color: ink,
+                        accentColor: primary,
+                        accent2Color: secondary,
+                        softColor: soft,
+                      }),
+                    );
+                  }}
+                >
+                  <div className="shape-prev table-prev" style={{ borderColor: primary }}>
+                    <i style={{ background: primary }} />
+                    <span />
+                    <span />
+                  </div>
+                  <span>표 (3×4)</span>
+                </button>
+                <button
+                  type="button"
+                  className="shape-tile"
+                  onClick={() => {
+                    ensureFontLoaded('Pretendard');
+                    onAddElement(
+                      createEl('table', {
+                        name: '2톤 일정표',
+                        w: 84,
+                        h: 32,
+                        color: ink,
+                        accentColor: primary,
+                        accent2Color: secondary,
+                        softColor: soft,
+                        tableData: {
+                          rows: [
+                            ['시간', '내용'],
+                            ['10:00', '개회 예배'],
+                            ['11:30', '소그룹 나눔'],
+                            ['13:00', '점심 교제'],
+                          ],
+                          headerRow: true,
+                          headerTwoTone: true,
+                          striped: true,
+                          colWidths: [34, 66],
+                          colAligns: ['center', 'left'],
+                        },
+                      }),
+                    );
+                  }}
+                >
+                  <div className="shape-prev table-prev two-tone" style={{ borderColor: primary }}>
+                    <i style={{ background: primary }} />
+                    <em style={{ background: secondary }} />
+                    <span />
+                    <span />
+                  </div>
+                  <span>2톤 표</span>
                 </button>
               </div>
             </div>

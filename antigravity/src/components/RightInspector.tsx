@@ -15,6 +15,7 @@ import {
   type StudioDoc,
   type StudioEl,
   type StudioPage,
+  type TableData,
 } from '../types';
 import { buildVarMap, findUnresolvedVars, resolveVars } from '../vars';
 
@@ -145,6 +146,281 @@ function FontPicker({ value, onChange }: { value: string; onChange: (font: strin
         </div>
       )}
     </div>
+  );
+}
+
+function TableEditorPanel({
+  el,
+  doc,
+  onPatchEl,
+}: {
+  el: StudioEl;
+  doc: StudioDoc;
+  onPatchEl: (patch: Partial<StudioEl>, coalesceKey?: string) => void;
+}) {
+  const td: TableData = el.tableData ?? {
+    rows: [
+      ['구분', '내용', '담당'],
+      ['항목 1', '', ''],
+    ],
+    headerRow: true,
+    headerTwoTone: false,
+    striped: true,
+  };
+  const rows = td.rows.length ? td.rows : [['']];
+  const colCount = Math.max(1, ...rows.map((r) => r.length));
+  const colWidths =
+    td.colWidths && td.colWidths.length === colCount
+      ? td.colWidths
+      : Array.from({ length: colCount }, () => Math.round(100 / colCount));
+  const colAligns: Array<'left' | 'center' | 'right'> = Array.from(
+    { length: colCount },
+    (_, i) => td.colAligns?.[i] ?? (i === 0 ? 'center' : 'left'),
+  );
+
+  const [focusedCell, setFocusedCell] = useState<{ r: number; c: number }>({
+    r: td.headerRow && rows.length > 1 ? 1 : 0,
+    c: 0,
+  });
+
+  const patchTable = (next: Partial<TableData>, coalesceKey = '') => {
+    onPatchEl({ tableData: { ...td, rows, colWidths, colAligns, ...next } }, coalesceKey);
+  };
+
+  const updateCell = (ri: number, ci: number, val: string) => {
+    const nextRows = rows.map((row, rIdx) => {
+      if (rIdx !== ri) return row;
+      const padded = Array.from({ length: colCount }, (_, cIdx) => row[cIdx] ?? '');
+      padded[ci] = val;
+      return padded;
+    });
+    patchTable({ rows: nextRows }, `tbl-cell-${ri}-${ci}`);
+  };
+
+  const addRow = () => {
+    if (rows.length >= 20) return;
+    patchTable({ rows: [...rows, Array.from({ length: colCount }, () => '')] });
+  };
+
+  const removeRow = (ri: number) => {
+    if (rows.length <= 1) return;
+    patchTable({ rows: rows.filter((_, i) => i !== ri) });
+  };
+
+  const addCol = () => {
+    if (colCount >= 8) return;
+    const nextColCount = colCount + 1;
+    const nextRows = rows.map((row, ri) => [
+      ...Array.from({ length: colCount }, (_, i) => row[i] ?? ''),
+      ri === 0 && td.headerRow ? `열 ${nextColCount}` : '',
+    ]);
+    const equal = Math.max(10, Math.round(100 / nextColCount));
+    patchTable({
+      rows: nextRows,
+      colWidths: [...colWidths, equal],
+      colAligns: [...colAligns, 'left'],
+    });
+  };
+
+  const removeCol = (ci: number) => {
+    if (colCount <= 1) return;
+    const nextRows = rows.map((row) =>
+      Array.from({ length: colCount }, (_, i) => row[i] ?? '').filter((_, i) => i !== ci),
+    );
+    const nextWidths = colWidths.filter((_, i) => i !== ci);
+    const nextAligns = colAligns.filter((_, i) => i !== ci);
+    patchTable({ rows: nextRows, colWidths: nextWidths, colAligns: nextAligns });
+  };
+
+  const insertVarIntoFocused = (varToken: string) => {
+    const r = Math.min(focusedCell.r, rows.length - 1);
+    const c = Math.min(focusedCell.c, colCount - 1);
+    const curVal = rows[r]?.[c] ?? '';
+    updateCell(r, c, `${curVal}${varToken}`);
+  };
+
+  return (
+    <section className="insp-sec">
+      <div className="tbl-head-row">
+        <h3>
+          표 편집 ({rows.length}행 × {colCount}열)
+        </h3>
+        <div className="tbl-dim-btns">
+          <button type="button" className="btn-xs" disabled={rows.length >= 20} onClick={addRow}>
+            + 행
+          </button>
+          <button type="button" className="btn-xs" disabled={colCount >= 8} onClick={addCol}>
+            + 열
+          </button>
+        </div>
+      </div>
+
+      <div className="tbl-toggles">
+        <label className="check-row compact">
+          <input
+            type="checkbox"
+            checked={td.headerRow}
+            onChange={(e) => patchTable({ headerRow: e.target.checked })}
+          />
+          <span>첫 행 헤더</span>
+        </label>
+        {td.headerRow && (
+          <label className="check-row compact">
+            <input
+              type="checkbox"
+              checked={Boolean(td.headerTwoTone)}
+              onChange={(e) => patchTable({ headerTwoTone: e.target.checked })}
+            />
+            <span>2톤 헤더</span>
+          </label>
+        )}
+        <label className="check-row compact">
+          <input
+            type="checkbox"
+            checked={Boolean(td.striped)}
+            onChange={(e) => patchTable({ striped: e.target.checked })}
+          />
+          <span>줄무늬</span>
+        </label>
+      </div>
+
+      {/* Column width ratio & alignment */}
+      <div className="prop-block mt-8">
+        <span className="prop-label">열 너비 비율 · 정렬</span>
+        <div className="tbl-col-list">
+          {Array.from({ length: colCount }).map((_, ci) => (
+            <div key={ci} className="tbl-col-row">
+              <span className="tbl-col-idx">{ci + 1}열</span>
+              <input
+                type="number"
+                min={5}
+                max={90}
+                value={colWidths[ci]}
+                aria-label={`${ci + 1}열 너비 비율`}
+                onChange={(e) => {
+                  const v = Math.max(5, Math.min(90, parseInt(e.target.value, 10) || 10));
+                  patchTable(
+                    { colWidths: colWidths.map((w, idx) => (idx === ci ? v : w)) },
+                    `tbl-cw-${ci}`,
+                  );
+                }}
+              />
+              <div className="tbl-align-mini">
+                {(['left', 'center', 'right'] as const).map((al) => (
+                  <button
+                    key={al}
+                    type="button"
+                    className={colAligns[ci] === al ? 'active' : ''}
+                    onClick={() =>
+                      patchTable({ colAligns: colAligns.map((a, idx) => (idx === ci ? al : a)) })
+                    }
+                  >
+                    {al === 'left' ? '좌' : al === 'center' ? '중' : '우'}
+                  </button>
+                ))}
+              </div>
+              {colCount > 1 && (
+                <button
+                  type="button"
+                  className="btn-icon-xs"
+                  title={`${ci + 1}열 삭제`}
+                  onClick={() => removeCol(ci)}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Cell Grid Editor */}
+      <div className="prop-block mt-8">
+        <span className="prop-label">셀 내용 (Enter 줄바꿈 · {'{{변수}}'} 지원)</span>
+        <div className="tbl-grid-wrap">
+          {rows.map((row, ri) => (
+            <div key={ri} className={`tbl-edit-row${td.headerRow && ri === 0 ? ' is-head' : ''}`}>
+              <div
+                className="tbl-edit-cells"
+                style={{ gridTemplateColumns: `repeat(${colCount}, minmax(0, 1fr))` }}
+              >
+                {Array.from({ length: colCount }).map((_, ci) => {
+                  const val = row[ci] ?? '';
+                  const isFocused = focusedCell.r === ri && focusedCell.c === ci;
+                  return (
+                    <textarea
+                      key={ci}
+                      rows={Math.min(4, Math.max(1, val.split('\n').length))}
+                      className={`tbl-cell-input${isFocused ? ' focused' : ''}`}
+                      value={val}
+                      placeholder={td.headerRow && ri === 0 ? `제목 ${ci + 1}` : ''}
+                      onFocus={() => setFocusedCell({ r: ri, c: ci })}
+                      onChange={(e) => updateCell(ri, ci, e.target.value)}
+                    />
+                  );
+                })}
+              </div>
+              {rows.length > 1 && (
+                <button
+                  type="button"
+                  className="btn-icon-xs"
+                  title={`${ri + 1}행 삭제`}
+                  onClick={() => removeRow(ri)}
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Quick {{var}} insert into currently focused cell */}
+      <div className="var-chip-box mt-6">
+        <span className="prop-label">
+          선택 셀({Math.min(focusedCell.r, rows.length - 1) + 1}행 {Math.min(focusedCell.c, colCount - 1) + 1}열)에 변수 넣기
+        </span>
+        <div className="var-chip-list">
+          {doc.rotations.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              className="var-chip-btn"
+              onClick={() => insertVarIntoFocused(`{{${r.title}}}`)}
+              title={`현재 활성: ${doc.data.vars?.[r.title] ?? r.members[r.activeIndex] ?? ''}`}
+            >
+              {`{{${r.title}}}`}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Header & Stripe Colors */}
+      {td.headerRow && (
+        <ColorRow
+          label="헤더 주색"
+          value={el.accentColor || doc.palette[0]}
+          palette={doc.palette}
+          onChange={(accentColor) => onPatchEl({ accentColor }, 'ac1')}
+        />
+      )}
+      {td.headerRow && td.headerTwoTone && (
+        <ColorRow
+          label="헤더 보조색 (2톤)"
+          value={el.accent2Color || doc.palette[1]}
+          palette={doc.palette}
+          onChange={(accent2Color) => onPatchEl({ accent2Color }, 'ac2')}
+        />
+      )}
+      {td.striped && (
+        <ColorRow
+          label="줄무늬 연한 배경색"
+          value={el.softColor || doc.palette[2]}
+          palette={doc.palette}
+          onChange={(softColor) => onPatchEl({ softColor }, 'soft')}
+        />
+      )}
+    </section>
   );
 }
 
@@ -482,6 +758,7 @@ export const RightInspector = memo(function RightInspector({
   const el = selectedEls[0];
   const isText = el.type === 'text';
   const isData = el.type === 'data';
+  const isTable = el.type === 'table';
   const hasBox = el.type !== 'line' && el.type !== 'group';
 
   return (
@@ -557,6 +834,9 @@ export const RightInspector = memo(function RightInspector({
         </section>
       )}
 
+      {/* Table Controls */}
+      {isTable && <TableEditorPanel key={el.id} el={el} doc={doc} onPatchEl={onPatchEl} />}
+
       {/* Data Widget Controls */}
       {isData && (
         <section className="insp-sec">
@@ -602,7 +882,7 @@ export const RightInspector = memo(function RightInspector({
       )}
 
       {/* Text Content & Typography */}
-      {(isText || isData) && (
+      {(isText || isData || isTable) && (
         <section className="insp-sec">
           <h3>타이포그래피</h3>
           {isText && (
